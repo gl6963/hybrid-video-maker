@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Hybrid Code-Video Starter · 同轴四层多要素基准样片</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js"
+  }
+}
+</script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #F1EEE7; font-family: "IBM Plex Sans SC", "Microsoft YaHei", sans-serif; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #F1EEE7; }
+  .layer { position: absolute; inset: 0; width: 1920px; height: 1080px; pointer-events: none; }
+  #l1-canvas { z-index: 1; }
+  #l2-webgl  { z-index: 2; }
+  #l3-svg    { z-index: 3; overflow: visible; }
+  #dom-world { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 4; pointer-events: none; }
+  #l5-hud    { z-index: 6; }
+
+  /* L4 真实界面证据板（仅用于真实政策/UI实证，不充当廉价文字卡） */
+  .evidence-plate {
+    position: absolute; width: 520px; background: #0D1015; color: #F4F6F9;
+    border-radius: 16px; border: 3px solid #16A34A; box-shadow: 0 24px 48px rgba(17,18,20,0.24);
+    overflow: hidden;
+  }
+  .ev-head {
+    height: 46px; background: #161C26; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 20px; font-size: 16px; font-weight: 700; color: #CBD5E1;
+  }
+  .ev-badge { background: #16A34A; color: #FFF; padding: 3px 10px; border-radius: 4px; font-size: 13px; }
+  .ev-body { padding: 22px 24px; background: #11161F; }
+  .ev-quote { font-size: 23px; font-weight: 700; line-height: 1.45; color: #FFFFFF; margin-bottom: 12px; }
+  .ev-hl { background: rgba(44,230,122,0.22); border-left: 4px solid #2CE67A; padding: 6px 10px; display: block; margin-top: 8px; }
+  .ev-meta { font-size: 15px; color: #94A3B8; font-family: Consolas, monospace; }
+
+  /* HUD 顶部微胶囊与底部单行无标点字幕 */
+  #hud-tag {
+    position: absolute; top: 38px; left: 56px; z-index: 7;
+    background: rgba(17,18,20,0.88); color: #F7F5F0; padding: 8px 18px; border-radius: 999px;
+    font-size: 17px; font-weight: 700; letter-spacing: 0.06em;
+  }
+  #hud-subtitle-wrap {
+    position: absolute; left: 0; right: 0; bottom: 42px; z-index: 8;
+    display: flex; justify-content: center; pointer-events: none;
+  }
+  #hud-subtitle {
+    display: none; align-items: center; gap: 12px;
+    background: rgba(250,248,244,0.95); border: 1.5px solid rgba(17,18,20,0.22);
+    padding: 10px 28px; border-radius: 999px; box-shadow: 0 10px 24px rgba(17,18,20,0.12);
+    font-size: 30px; font-weight: 600; color: #111214;
+  }
+  .sub-dot { width: 9px; height: 9px; border-radius: 50%; background: #E53924; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="l1-canvas" class="layer"></canvas>
+  <canvas id="l2-webgl" class="layer"></canvas>
+
+  <!-- L3: Inline SVG 可拆件机械器官层（精密双盘天平 + 24齿行星分流齿轮 + 3只带刻度压力表盘 + 蜂窝隔板锁） -->
+  <svg id="l3-svg" class="layer" viewBox="0 0 1920 1080">
+    <g id="svg-world">
+      <!-- 连接导管（天平底座 -> 行星齿轮分流器） -->
+      <path d="M 0 155 L 920 155" stroke="#111214" stroke-width="12" stroke-linecap="round" />
+      <path id="pipe-energy" d="M 0 155 L 920 155" stroke="#E53924" stroke-width="5" stroke-dasharray="920" stroke-dashoffset="920" />
+
+      <!-- 器物 1: [母题:天平] 5级细节双盘精密天平 (位于世界坐标 0, 0) -->
+      <g id="rig-scale" transform="translate(0, 0)">
+        <!-- 底座与立柱刻度 -->
+        <rect x="-150" y="145" width="300" height="28" rx="8" fill="#111214" />
+        <rect x="-18" y="-175" width="36" height="325" rx="6" fill="#232832" stroke="#111214" stroke-width="3" />
+        <g id="pillar-ticks" stroke="#94A3B8" stroke-width="2"></g>
+        <!-- 可旋转横梁与过冲指针 (枢轴 0, -155) -->
+        <g id="scale-beam">
+          <rect x="-320" y="-167" width="640" height="24" rx="10" fill="#111214" />
+          <line x1="-290" y1="-155" x2="290" y2="-155" stroke="#E53924" stroke-width="3" stroke-dasharray="8 10" />
+          <polygon points="0,-235 -12,-167 12,-167" fill="#E53924" />
+          <circle cx="0" cy="-155" r="22" fill="#FAF8F4" stroke="#111214" stroke-width="5" />
+          <circle cx="0" cy="-155" r="7" fill="#E53924" />
+          <!-- 左吊盘 (保持水平挂接) -->
+          <g id="pan-left">
+            <line x1="-280" y1="-155" x2="-335" y2="-25" stroke="#3B4048" stroke-width="3" />
+            <line x1="-280" y1="-155" x2="-225" y2="-25" stroke="#3B4048" stroke-width="3" />
+            <path d="M -355 -25 L -205 -25 L -225 8 L -335 8 Z" fill="#FAF8F4" stroke="#111214" stroke-width="3.5" />
+            <!-- 左侧羽毛轻筹码 ¥0 -->
+            <rect x="-325" y="-76" width="90" height="50" rx="8" fill="#FFF5F3" stroke="#E53924" stroke-width="2.5" />
+            <text x="-280" y="-43" text-anchor="middle" font-size="24" font-weight="800" fill="#E53924">¥0 限权</text>
+          </g>
+          <!-- 右吊盘 (承接 Three.js 3D 黄铜重砝码砸落！) -->
+          <g id="pan-right">
+            <line x1="280" y1="-155" x2="225" y2="-25" stroke="#3B4048" stroke-width="3" />
+            <line x1="280" y1="-155" x2="335" y2="-25" stroke="#3B4048" stroke-width="3" />
+            <path d="M 205 -25 L 355 -25 L 335 8 L 225 8 Z" fill="#111214" stroke="#16A34A" stroke-width="3.5" />
+            <!-- 若未映射外部 Three.js 时的矢量黄铜立体砝码兜底 -->
+            <g id="fallback-3d-weight" style="display:none">
+              <rect x="228" y="-118" width="104" height="92" rx="10" fill="#D99B26" stroke="#111214" stroke-width="3" />
+              <rect x="252" y="-138" width="56" height="22" rx="6" fill="#F3C65F" stroke="#111214" stroke-width="3" />
+            </g>
+            <text x="280" y="44" text-anchor="middle" font-size="22" font-weight="800" fill="#16A34A">¥680 实付满血</text>
+          </g>
+        </g>
+      </g>
+
+      <!-- 器物 2: [母题:齿轮分流] 24齿行星分流盘 + 3条分流支路 + 蜂窝隔离锁 (位于世界坐标 980, 80) -->
+      <g id="rig-splitter" transform="translate(980, 80)">
+        <g id="out-pipes"></g>
+        <g id="main-gear">
+          <circle cx="0" cy="0" r="142" fill="#111214" stroke="#2D3545" stroke-width="4" />
+          <g id="gear-teeth" fill="#111214"></g>
+          <circle cx="0" cy="0" r="106" fill="none" stroke="#E53924" stroke-width="2.5" stroke-dasharray="6 8" />
+          <circle cx="0" cy="0" r="56" fill="#FAF8F4" stroke="#111214" stroke-width="4" />
+        </g>
+        <text x="0" y="-6" text-anchor="middle" font-size="20" font-weight="800" fill="#111214">6× SPLIT</text>
+        <text id="gear-readout" x="0" y="22" text-anchor="middle" font-size="22" font-weight="900" fill="#E53924">¥113</text>
+        <!-- 3 枚代表性独立席位表盘 + 蜂窝装甲锁盖 -->
+        <g id="seat-gauges"></g>
+      </g>
+    </g>
+  </svg>
+
+  <!-- L4: 世界锚定真实界面证据窗 -->
+  <div id="dom-world">
+    <div id="ev-doc" class="evidence-plate" style="left: 1440px; top: -185px; transform-origin: left center;">
+      <div class="ev-head">
+        <span>support.google.com · 官方家庭组条款</span>
+        <span class="ev-badge">VERIFIED DOC</span>
+      </div>
+      <div class="ev-body">
+        <div class="ev-quote">
+          6 名成员共享 AI Pro 满血订阅权益
+          <span id="ev-hl" class="ev-hl">各自云端硬盘与对话历史 100% 物理隔离</span>
+        </div>
+        <div class="ev-meta">SOURCE: GOOGLE ONE FAMILY POLICY · <span id="ev-price">AVG ¥9.4 / MONTH</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- L5: 屏幕固定 HUD 画布（绘制大号实体光标与全局数字徽章） -->
+  <canvas id="l5-hud" class="layer" width="1920" height="1080"></canvas>
+  <div id="hud-tag">HYBRID 4-LAYER STAGE · THREE.JS + SVG RIG + CANVAS + DOM</div>
+  <div id="hud-subtitle-wrap">
+    <div id="hud-subtitle"><span class="sub-dot"></span><span class="sub-txt"></span></div>
+  </div>
+</div>
+
+<script type="module">
+window.READY = false;
+
+import {
+  clamp01, lerp, seg, ease, LAG, drop, dampedStep, sway, press, shake,
+  chain, solveFollowCamera, evalCameraTrack
+} from './motion-kit.js';
+import { createHybridStage } from './hybrid-stage.js';
+
+// 按需尝试加载本地 Three.js（有则启用真 WebGL 立体金属砝码与立体棱芯，无则无缝启用矢量兜底）
+let THREE = null;
+try { THREE = await import('three'); } catch (_) { THREE = null; }
+
+export const DUR = 10.0;
+window.DUR = DUR;
+
+// 1. 构建 SVG 3–5 级精密刻度细节（立柱刻度、24 枚齿轮齿、3 枚带指针与装甲门的表盘）
+const ticksEl = document.getElementById('pillar-ticks');
+for (let y = -130; y <= 130; y += 20) {
+  const w = y % 60 === 0 ? 14 : 8;
+  ticksEl.insertAdjacentHTML('beforeend', `<line x1="${-w}" y1="${y}" x2="${w}" y2="${y}" />`);
+}
+const teethEl = document.getElementById('gear-teeth');
+for (let i = 0; i < 24; i++) {
+  const a = (i * 360) / 24;
+  teethEl.insertAdjacentHTML('beforeend', `<rect x="-11" y="-162" width="22" height="26" rx="4" transform="rotate(${a})" />`);
+}
+const seatCoords = [
+  { x: 310, y: -210, lbl: 'SEAT 01' },
+  { x: 340, y: 0,    lbl: 'SEAT 02' },
+  { x: 310, y: 210,  lbl: 'SEAT 06' },
+];
+const pipesEl = document.getElementById('out-pipes');
+const gaugesEl = document.getElementById('seat-gauges');
+seatCoords.forEach((sc, idx) => {
+  pipesEl.insertAdjacentHTML('beforeend', `
+    <line x1="0" y1="0" x2="${sc.x}" y2="${sc.y}" stroke="#111214" stroke-width="9" />
+    <line id="sub-pipe-${idx}" x1="0" y1="0" x2="${sc.x}" y2="${sc.y}" stroke="#16A34A" stroke-width="4" stroke-dasharray="400" stroke-dashoffset="400" />
+  `);
+  gaugesEl.insertAdjacentHTML('beforeend', `
+    <g id="gauge-${idx}" transform="translate(${sc.x}, ${sc.y})">
+      <circle cx="0" cy="0" r="74" fill="#FAF8F4" stroke="#111214" stroke-width="3.5" />
+      <circle cx="0" cy="0" r="60" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="4 6" />
+      <line id="needle-${idx}" x1="0" y1="0" x2="0" y2="-46" stroke="#16A34A" stroke-width="4" stroke-linecap="round" />
+      <circle cx="0" cy="0" r="8" fill="#111214" />
+      <text x="0" y="42" text-anchor="middle" font-size="16" font-weight="800" fill="#111214">${sc.lbl} · ¥9.4</text>
+      <!-- 蜂窝六边形隔离装甲瓣 -->
+      <polygon id="shield-${idx}" points="0,-84 73,-42 73,42 0,84 -73,42 -73,-42" fill="rgba(22,163,74,0.16)" stroke="#16A34A" stroke-width="4" opacity="0" />
+    </g>
+  `);
+});
+
+const stage = createHybridStage({
+  stageEl: document.getElementById('stage'),
+  THREE,
+  mode: 'pure',
+});
+
+// 2. 初始化 Three.js 真 3D 黄铜八棱重砝码与立体发光芯片核
+let weightMesh = null;
+let chipMesh = null;
+if (stage.three) {
+  const { scene } = stage.three;
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd99b26, metalness: 0.72, roughness: 0.26 });
+  const bodyGeo = new THREE.CylinderGeometry(52, 58, 92, 16);
+  const knobGeo = new THREE.TorusGeometry(20, 6, 12, 24);
+  knobGeo.translate(0, 54, 0);
+  weightMesh = new THREE.Group();
+  weightMesh.add(new THREE.Mesh(bodyGeo, brassMat), new THREE.Mesh(knobGeo, brassMat));
+  scene.add(weightMesh);
+
+  const chipMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, metalness: 0.55, roughness: 0.22, emissive: 0x0b3d20 });
+  chipMesh = new THREE.Mesh(new THREE.BoxGeometry(74, 74, 24), chipMat);
+  scene.add(chipMesh);
+} else {
+  document.getElementById('fallback-3d-weight').style.display = 'block';
+}
+
+// 3. 排时间表并运行 chain(beats) 空档检查
+const READING_WINDOWS = [[8.6, 10.0]];
+export const BEAT_AUDIT = chain([
+  { id: 'weight-drop', start: 0.15, end: 1.55 },
+  { id: 'beam-tilt-conduit', start: 1.35, end: 3.60 },
+  { id: 'gear-split-gauges', start: 3.30, end: 6.60 },
+  { id: 'cursor-lock-shield', start: 6.30, end: 8.80 },
+], { maxGap: 0.50, totalDur: DUR, readingWindows: READING_WINDOWS });
+
+const CUES = [
+  { start: 0.15, end: 3.35, text: '日区实付年卡折合六百八十元 解锁满血模型权限' },
+  { start: 3.35, end: 6.55, text: '经过六人家庭组齿轮均摊 每人每月不到十块钱' },
+  { start: 6.55, end: 9.95, text: '官方协议物理隔离云盘与记录 拼车零隐私泄露风险' },
+];
+
+const hudCanvas = document.getElementById('l5-hud');
+const hctx = hudCanvas.getContext('2d');
+const beamEl = document.getElementById('scale-beam');
+const panL = document.getElementById('pan-left');
+const panR = document.getElementById('pan-right');
+const pipeEl = document.getElementById('pipe-energy');
+const gearEl = document.getElementById('main-gear');
+const gearReadout = document.getElementById('gear-readout');
+const evDoc = document.getElementById('ev-doc');
+const evHl = document.getElementById('ev-hl');
+
+// 4. 唯一确定性帧入口 window.render(t)
+window.render = (t) => {
+  const ct = Math.max(0, Math.min(DUR, t));
+
+  // 动作 A1: 3D 黄铜砝码重力砸落右盘 (0.20 -> 0.88s)
+  const wDrop = drop(ct, 0.20, 0.88, 460);
+  // 结果 B1 (滞后 3 帧 LAG.near!): 天平横梁猛烈右倾 16° 并过冲回弹！
+  const tilt = 16.5 * dampedStep(ct - 0.88 - LAG.near, { zeta: 0.48, omega: 9.2 }) + 2.5 * sway(ct - 0.88 - LAG.near);
+  const tiltRad = (tilt * Math.PI) / 180;
+
+  // 右盘吊点在世界中的真实坐标 (绕 0, -155 旋转 280px 半径)
+  const rPivotX = 280 * Math.cos(tiltRad);
+  const rPivotY = -155 + 280 * Math.sin(tiltRad);
+
+  // 动作 A2 (交叠排时！天平回弹未全停时，1.45s 红色算力脉冲已沿底管奔涌向右侧分流器！)
+  const pipeP = seg(ct, 1.45, 3.35, ease.process);
+  const packetWX = lerp(0, 920, pipeP);
+
+  // 镜头轨迹：0–1.5s 近景看天平砸落 -> 1.5–3.4s 用 solveFollowCamera 锁死追踪导管脉冲 -> 3.4–6.5s 分流全景 -> 6.5–10s 右移纳入实证文档锁死定格
+  let cam;
+  if (ct < 1.45) {
+    cam = evalCameraTrack(ct, [
+      { t: 0.00, x: 40, y: -40, zoom: 1.26 },
+      { t: 1.45, x: 90, y: -10, zoom: 1.12, ease: ease.camera },
+    ]);
+  } else if (ct < 3.35) {
+    // 屏幕锚点反算相机：让飞驰的能量脉冲稳稳落在屏幕中偏左 (820, 610)，绝不与相机速度抵消！
+    const z = lerp(1.12, 1.04, seg(ct, 1.45, 3.35, ease.camera));
+    cam = solveFollowCamera({ wx: packetWX, wy: 155, screenX: lerp(620, 760, pipeP), screenY: 635, zoom: z });
+  } else {
+    cam = evalCameraTrack(ct, [
+      { t: 3.35, x: 1080, y: 75, zoom: 1.04 },
+      { t: 6.35, x: 1180, y: 65, zoom: 0.98, ease: ease.camera },
+      { t: 7.55, x: 1390, y: 40, zoom: 0.88, ease: ease.camera },
+      { t: 10.0, x: 1410, y: 40, zoom: 0.88, ease: ease.process },
+    ]);
+  }
+  cam.shakeY = shake(ct - 0.88) * 12 + shake(ct - 7.45) * 9;
+
+  stage.beginFrame(ct, cam);
+
+  // L1 Canvas: 绘制飞驰的算力脉冲亮核与 3 条分流粒子束
+  if (pipeP > 0.01 && pipeP < 0.99) {
+    stage.drawGlow('accent', packetWX, 155, 76, 0.95);
+  }
+  const splitP = seg(ct, 3.35, 5.40, ease.process);
+  if (splitP > 0.01) {
+    seatCoords.forEach((sc, idx) => {
+      for (let k = 0; k < 5; k++) {
+        const u = ((ct * 1.35 + k * 0.2 + idx * 0.11) % 1) * clamp01(splitP * 1.4);
+        const px = 980 + sc.x * u;
+        const py = 80 + sc.y * u;
+        stage.drawGlow('accent2', px, py, 34, 0.65);
+      }
+    });
+  }
+
+  // L3 SVG: 更新天平横梁倾角，同时让左右吊篮反向旋转保持重力竖直下垂！
+  stage.setSvgPart(beamEl, { rot: tilt, ox: 0, oy: -155 });
+  stage.setSvgPart(panL, { rot: -tilt, ox: -280, oy: -155 });
+  stage.setSvgPart(panR, { rot: -tilt, ox: 280, oy: -155 });
+  pipeEl.setAttribute('stroke-dashoffset', String((1 - pipeP) * 920));
+
+  // 行星齿轮啮合旋转 + 读数从 ¥113 滚落至 ¥9.4
+  const gearRot = seg(ct, 3.25, 6.40, ease.process) * 240 + (ct > 6.40 ? (ct - 6.40) * 14 : 0);
+  stage.setSvgPart(gearEl, { rot: gearRot, ox: 0, oy: 0 });
+  const curVal = lerp(113, 9.4, seg(ct, 3.55, 5.25, ease.reveal));
+  gearReadout.textContent = curVal < 15 ? `¥${curVal.toFixed(1)}` : `¥${Math.round(curVal)}`;
+
+  // 3 枚分流表盘指针过冲摆动 + 7.45s 蜂窝隔离装甲落锁！
+  const lockStep = dampedStep(ct - 7.45 - LAG.near, { zeta: 0.52, omega: 11 });
+  seatCoords.forEach((_, idx) => {
+    const subPipe = document.getElementById(`sub-pipe-${idx}`);
+    const sp = seg(ct, 3.45 + idx * 0.16, 4.45 + idx * 0.16, ease.reveal);
+    subPipe.setAttribute('stroke-dashoffset', String((1 - sp) * 400));
+
+    const ndl = document.getElementById(`needle-${idx}`);
+    const nAng = -110 + 165 * dampedStep(ct - (3.95 + idx * 0.18), { zeta: 0.46, omega: 10 });
+    stage.setSvgPart(ndl, { rot: nAng, ox: 0, oy: 0 });
+
+    const sh = document.getElementById(`shield-${idx}`);
+    const sc = clamp01(lockStep);
+    sh.setAttribute('opacity', sc > 0.02 ? '1' : '0');
+    stage.setSvgPart(sh, { sx: 1.35 - 0.35 * sc, sy: 1.35 - 0.35 * sc, rot: (1 - sc) * 30 });
+  });
+
+  // L2 Three.js: 3D 黄铜砝码精准落在右吊盘托板上 (世界坐标 -> Three Y 取反) + 立体芯片在齿轮中心旋转
+  if (stage.three) {
+    weightMesh.visible = wDrop.visible;
+    const wyWorld = rPivotY + 130 - 52 + wDrop.y;
+    weightMesh.position.set(rPivotX, -wyWorld, 60);
+    weightMesh.scale.set(1 + wDrop.squash, 1 - wDrop.squash, 1 + wDrop.squash);
+    weightMesh.rotation.set(0.28, ct * 1.4, -tiltRad * 0.35);
+
+    const chipAppear = seg(ct, 3.25, 3.85, ease.reveal);
+    chipMesh.visible = chipAppear > 0.02;
+    chipMesh.position.set(980, 145, 90);
+    chipMesh.scale.setScalar(0.3 + 0.7 * chipAppear);
+    chipMesh.rotation.set(0.45 + ct * 0.9, ct * 1.3, 0.2);
+  }
+
+  // L4 DOM: 官方家庭组政策实证板沿裁切遮罩向左展开 (6.45 -> 7.35s，禁纯 opacity 淡入！)
+  const docOpen = seg(ct, 6.45, 7.35, ease.reveal);
+  evDoc.style.clipPath = `inset(0 ${((1 - docOpen) * 100).toFixed(2)}% 0 0 round 16px)`;
+  evDoc.style.transform = `translateX(${((1 - docOpen) * 60).toFixed(1)}px)`;
+  const hlP = seg(ct, 7.50, 8.30, ease.process);
+  evHl.style.clipPath = `inset(0 ${((1 - hlP) * 100).toFixed(2)}% 0 0)`;
+
+  stage.endFrame({ renderThree: Boolean(stage.three) });
+
+  // L5 Screen HUD: 实体大光标移入点击 2 号舱激活蜂窝装甲锁 (6.55 -> 8.15s)
+  hctx.clearRect(0, 0, 1920, 1080);
+  if (ct >= 6.55 && ct <= 8.25) {
+    const targetScr = stage.worldToScreen(cam, 980 + 340, 80);
+    const inP = seg(ct, 6.55, 7.35, ease.reveal);
+    const outP = seg(ct, 7.75, 8.25, ease.leave);
+    const sx = lerp(1680, targetScr.x, inP) + outP * 420;
+    const sy = lerp(1120, targetScr.y, inP) + outP * 260;
+    const tap = 1 - 0.16 * press(ct - 7.42);
+    stage.drawOversizedCursor(hctx, sx, sy, tap);
+  }
+
+  stage.setSubtitle(CUES, ct);
+};
+
+await document.fonts.ready;
+window.render(0);
+await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+window.READY = true;
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "hybrid-video-maker",
+  "version": "1.1.0",
+  "description": "Decoupled upstream/downstream Agent Skills suite for crisp factual narration scripting, 0.01s word-level audio alignment, and multi-layer deterministic HTML/SVG/Three.js/Canvas explainer video production.",
+  "author": {
+    "name": "gl6963",
+    "url": "https://github.com/gl6963"
+  },
+  "repository": "https://github.com/gl6963/hybrid-video-maker",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "video-generation",
+    "code-video",
+    "motion-graphics",
+    "scriptwriting",
+    "forced-alignment",
+    "playwright",
+    "threejs",
+    "svg-animation"
+  ],
+  "skills": "./skills"
+}

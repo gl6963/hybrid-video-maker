@@ -1,0 +1,35 @@
+# Dependencies & build caches
+node_modules/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Secrets, environment files & cookies
+.env
+.env.*
+!.env.example
+*cookies*.txt
+*secret*
+*.pem
+*.key
+
+# Rendered media & QA artifacts (never commit project outputs into skill repo)
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.m4a
+out/
+qa/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.log

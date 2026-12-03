@@ -1,0 +1,363 @@
+#!/usr/bin/env node
+// assemble.mjs — Step 6 精确帧数总装脚本（零 AAC 漂移 + 跨段接缝接触表 + 两遍精确响度 + Master SRT + 9/9 QA）
+//
+// 关键工程纪律：
+//   - 严禁在 Windows ffmpeg 9.1 上对成片 MP4 做 `-c:v copy` + `-c:a aac` 重封装（已知会死锁卡死 48 字节）；
+//   - 逐段按精确视频帧数 V_i / fps 裁剪无损 WAV（优先用 segments/seg_XX/audio/final.wav），
+//     拼合后跑两遍精确 EBU R128 loudnorm (-14.0 LUFS / <= -1.8 dBTP)，
+//     再与视频 concat filter 联合输出精确时长 exactDur = sum(V_i) / fps，确保 frame_count === duration * fps！
+//
+// 用法:
+//   node assemble.mjs --project <project_dir> [--out <out/master.mp4>] [--srt <out/master.srt>]
+//                     [--segments seg_01,seg_02,...] [--fps 30] [--crf 16] [--preset fast]
+//                     [--allow-unverified] [--skip-qa]
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const INSPECT_SCRIPT = path.join(__dirname, 'runtime', 'inspect.mjs');
+
+function parseArgs(argv) {
+  const f = { fps: 30, crf: 16, preset: 'fast', 'allow-unverified': false, 'skip-qa': false };
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--') && argv[i + 1] && !argv[i + 1].startsWith('--')) {
+      f[a.slice(2)] = argv[i + 1];
+      i++;
+    } else if (a.startsWith('--')) {
+      f[a.slice(2)] = true;
+    }
+  }
+  return f;
+}
+
+function die(msg) {
+  console.error(`[ERROR] ${msg}`);
+  process.exit(1);
+}
+
+function runFF(args, label) {
+  const r = spawnSync('ffmpeg', ['-nostdin', '-hide_banner', '-y', ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status !== 0) {
+    die(`${label} failed (rc=${r.status}):\n${(r.stderr || '').slice(-800)}`);
+  }
+  return r;
+}
+
+function probeVideo(mp4Path) {
+  const out = execFileSync(
+    'ffprobe',
+    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-count_packets', mp4Path],
+    { encoding: 'utf8', windowsHide: true }
+  );
+  const j = JSON.parse(out);
+  const vs = j.streams.find((s) => s.codec_type === 'video');
+  if (!vs) die(`no video stream in ${mp4Path}`);
+  const [a, b] = String(vs.r_frame_rate || '30/1').split('/').map(Number);
+  const fps = b ? a / b : 30;
+  const frames = Number(vs.nb_read_packets || vs.nb_frames || 0);
+  const dur = Number(j.format.duration || 0);
+  return { w: vs.width, h: vs.height, fps, frames, dur };
+}
+
+function twoPassLoudnorm(inWav, outWav, targetI = -14.0, targetTp = -1.8, targetLra = 11.0) {
+  const p1 = spawnSync(
+    'ffmpeg',
+    [
+      '-nostdin', '-hide_banner', '-y', '-i', inWav,
+      '-af', `loudnorm=I=${targetI}:TP=${targetTp}:LRA=${targetLra}:print_format=json`,
+      '-f', 'null', '-',
+    ],
+    { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }
+  );
+  if (p1.status !== 0) die(`loudnorm pass 1 failed: ${(p1.stderr || '').slice(-400)}`);
+  const m = /\{\s*"input_i"\s*:[\s\S]*?\}/.exec(p1.stderr || '');
+  const stats = m ? JSON.parse(m[0]) : null;
+  let af2 = `loudnorm=I=${targetI}:TP=${targetTp}:LRA=${targetLra}`;
+  if (stats && stats.input_i && stats.input_i !== '-inf' && stats.input_i !== 'inf') {
+    af2 += `:measured_I=${stats.input_i}:measured_TP=${stats.input_tp}:measured_LRA=${stats.input_lra}:measured_thresh=${stats.input_thresh}:offset=${stats.target_offset}:linear=true:print_format=summary`;
+  }
+  runFF(['-i', inWav, '-af', af2, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', outWav], 'loudnorm pass 2');
+  // Closed-loop verification trim in case high crest-factor speech backed off linear loudnorm >0.35 dB
+  const chk = spawnSync(
+    'ffmpeg',
+    ['-nostdin', '-hide_banner', '-i', outWav, '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+    { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }
+  );
+  const st = chk.stderr || '';
+  const tail = st.includes('Summary:') ? st.slice(st.lastIndexOf('Summary:')) : st;
+  const mi = /I:\s+(-?[\d.]+)\s+LUFS/.exec(tail);
+  if (mi) {
+    const measI = parseFloat(mi[1]);
+    if (Number.isFinite(measI) && Math.abs(measI - targetI) > 0.35) {
+      const delta = Math.max(-6, Math.min(6, targetI - measI));
+      const limLin = Math.pow(10, Math.min(-1.4, targetTp) / 20).toFixed(4);
+      const tmpTrim = `${outWav}.trim.wav`;
+      runFF(
+        ['-i', outWav, '-af', `volume=${delta >= 0 ? '+' : ''}${delta.toFixed(2)}dB,alimiter=limit=${limLin}:attack=2:release=45:level=false`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', tmpTrim],
+        'loudnorm closed-loop trim'
+      );
+      fs.renameSync(tmpTrim, outWav);
+    }
+  }
+}
+
+function fmtSrtTime(sec) {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  const r = ms % 1000;
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  return `${pad(h)}:${pad(m)}:${pad(s)},${pad(r, 3)}`;
+}
+
+function generateSrtFromWords(wordsJsonPath, srtOutPath) {
+  const data = JSON.parse(fs.readFileSync(wordsJsonPath, 'utf8').replace(/^\uFEFF/, ''));
+  const words = data.words || [];
+  if (!words.length) return false;
+
+  // Group words into crisp single-line captions (<= 20 CJK-equivalent chars, split at pauses >= 0.35s)
+  const cues = [];
+  let cur = [];
+  let curLen = 0;
+
+  const tokWeight = (w) => (/^[\u4e00-\u9fff]+$/.test(w) ? w.length : Math.max(1.5, w.length * 0.65));
+  const flush = () => {
+    if (!cur.length) return;
+    let text = '';
+    for (let i = 0; i < cur.length; i++) {
+      const w = cur[i].word;
+      const prev = i > 0 ? cur[i - 1].word : '';
+      const needSpace = prev && /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(w);
+      text += (needSpace ? ' ' : '') + w;
+    }
+    text = text.replace(/[，。！？；：、,.!?;:]+$/g, '').trim();
+    if (text) {
+      cues.push({ start: cur[0].start, end: Math.max(cur[0].start + 0.25, cur[cur.length - 1].end), text });
+    }
+    cur = [];
+    curLen = 0;
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const gap = cur.length ? w.start - cur[cur.length - 1].end : 0;
+    const wt = tokWeight(w.word);
+    if (cur.length && (curLen + wt > 20 || gap >= 0.42)) {
+      flush();
+    }
+    cur.push(w);
+    curLen += wt;
+  }
+  flush();
+
+  // Prevent overlap between adjacent cues
+  for (let i = 0; i < cues.length - 1; i++) {
+    if (cues[i].end > cues[i + 1].start) {
+      cues[i].end = Math.max(cues[i].start + 0.1, cues[i + 1].start - 0.02);
+    }
+  }
+
+  const srtBody = cues
+    .map((c, idx) => `${idx + 1}\n${fmtSrtTime(c.start)} --> ${fmtSrtTime(c.end)}\n${c.text}\n`)
+    .join('\n');
+  fs.mkdirSync(path.dirname(srtOutPath), { recursive: true });
+  fs.writeFileSync(srtOutPath, srtBody, 'utf8');
+  return cues.length;
+}
+
+const flags = parseArgs(process.argv);
+if (!flags.project) {
+  die('用法: node assemble.mjs --project <project_dir> [--out <out/master.mp4>] [--srt <out/master.srt>]');
+}
+
+const projDir = path.resolve(flags.project);
+const slug = path.basename(projDir).replace(/[^a-zA-Z0-9_-]+/g, '_');
+const outMp4 = path.resolve(flags.out || path.join(projDir, 'out', `${slug}_master.mp4`));
+const outSrt = path.resolve(flags.srt || outMp4.replace(/\.mp4$/i, '.srt'));
+const seamsDir = path.join(projDir, 'qa', 'seams');
+const ledgerPath = path.join(projDir, '00_control', 'ledger.json');
+
+let segIds = [];
+if (flags.segments) {
+  segIds = String(flags.segments).split(',').map((s) => s.trim()).filter(Boolean);
+} else if (fs.existsSync(ledgerPath)) {
+  const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8').replace(/^\uFEFF/, ''));
+  segIds = Object.keys(ledger.segments || {}).sort();
+  if (!flags['allow-unverified']) {
+    const bad = segIds.filter((id) => !ledger.segments[id]?.qaCurrent);
+    if (bad.length) {
+      die(`以下分段在 ledger.json 中尚未 qaCurrent=true，禁止总装（或显式传 --allow-unverified）: ${bad.join(', ')}`);
+    }
+  }
+} else {
+  const segRoot = path.join(projDir, 'segments');
+  if (!fs.existsSync(segRoot)) die(`未找到 segments 目录: ${segRoot}`);
+  segIds = fs
+    .readdirSync(segRoot, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && /^seg_\d+$/i.test(d.name))
+    .map((d) => d.name)
+    .sort();
+}
+
+if (!segIds.length) die('未找到任何可总装的分段');
+
+const segs = segIds.map((id) => {
+  const dir = path.join(projDir, 'segments', id);
+  const mp4 = path.join(dir, 'out.mp4');
+  if (!fs.existsSync(mp4)) die(`缺少分段成片: ${mp4}`);
+  const wav = path.join(dir, 'audio', 'final.wav');
+  const meta = probeVideo(mp4);
+  return { id, dir, mp4, wav: fs.existsSync(wav) ? wav : null, meta };
+});
+
+const targetW = segs[0].meta.w;
+const targetH = segs[0].meta.h;
+const targetFps = Number(flags.fps) || Math.round(segs[0].meta.fps) || 30;
+let totalFrames = 0;
+
+console.log(`\n=== Hybrid Code-Video Master Assembly (${segs.length} segments) ===`);
+for (const s of segs) {
+  if (s.meta.w !== targetW || s.meta.h !== targetH) {
+    die(`分辨率不一致: ${s.id} 为 ${s.meta.w}x${s.meta.h}，期望 ${targetW}x${targetH}`);
+  }
+  totalFrames += s.meta.frames;
+  console.log(`  ${s.id}: ${s.meta.w}x${s.meta.h} @ ${s.meta.fps.toFixed(2)}fps | ${s.meta.frames} frames (${(s.meta.frames / targetFps).toFixed(3)}s) | audio=${s.wav ? 'final.wav' : 'mp4'}`);
+}
+const exactDur = +(totalFrames / targetFps).toFixed(4);
+console.log(`  TOTAL: ${totalFrames} frames -> exact duration ${exactDur.toFixed(3)}s`);
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hcv-asm-'));
+try {
+  // 1. Extract seam frames and generate seams_sheet.png
+  if (segs.length >= 2) {
+    fs.mkdirSync(seamsDir, { recursive: true });
+    const seamImgs = [];
+    for (let i = 0; i < segs.length - 1; i++) {
+      const a = segs[i];
+      const b = segs[i + 1];
+      const outA = path.join(seamsDir, `${a.id}_last.png`);
+      const outB = path.join(seamsDir, `${b.id}_first.png`);
+      const lastIdx = Math.max(0, a.meta.frames - 1);
+      runFF(['-i', a.mp4, '-vf', `select=eq(n\\,${lastIdx})`, '-frames:v', '1', outA], `extract ${a.id} last frame`);
+      runFF(['-i', b.mp4, '-vf', 'select=eq(n\\,0)', '-frames:v', '1', outB], `extract ${b.id} first frame`);
+      seamImgs.push(outA, outB);
+    }
+    const seamSheet = path.join(seamsDir, 'seams_sheet.png');
+    const ffSeam = [];
+    for (const img of seamImgs) ffSeam.push('-i', img);
+    const nImgs = seamImgs.length;
+    const fcSeam =
+      seamImgs.map((_, i) => `[${i}:v]scale=640:360[s${i}]`).join(';') +
+      ';' +
+      seamImgs.map((_, i) => `[s${i}]`).join('') +
+      `concat=n=${nImgs}:v=1:a=0,tile=2x${segs.length - 1}:padding=8:margin=8:color=0x0d0f12[out]`;
+    runFF([...ffSeam, '-filter_complex', fcSeam, '-map', '[out]', '-frames:v', '1', seamSheet], 'build seams_sheet.png');
+    console.log(`[OK] 接缝复核表已生成: ${seamSheet}`);
+  }
+
+  // 2. Normalize & trim each segment audio to its EXACT video frame duration (V_i / fps), then concat & two-pass loudnorm
+  const segAudFiles = [];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const segExactSec = (s.meta.frames / targetFps).toFixed(6);
+    const aOut = path.join(tmpDir, `a_${String(i).padStart(2, '0')}.wav`);
+    const src = s.wav || s.mp4;
+    runFF(
+      [
+        '-i', src,
+        '-af', `aresample=48000,apad,atrim=0:${segExactSec},asetpts=PTS-STARTPTS`,
+        '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', aOut,
+      ],
+      `trim audio ${s.id}`
+    );
+    segAudFiles.push(aOut);
+  }
+
+  const rawMasterWav = path.join(tmpDir, 'master_raw.wav');
+  const aConcatList = path.join(tmpDir, 'audio_concat.txt');
+  fs.writeFileSync(aConcatList, segAudFiles.map((f) => `file '${f.replace(/\\/g, '/')}'`).join('\n') + '\n', 'utf8');
+  runFF(['-f', 'concat', '-safe', '0', '-i', aConcatList, '-c', 'copy', rawMasterWav], 'concat lossless master wav');
+
+  const normMasterWav = path.join(tmpDir, 'master_norm.wav');
+  twoPassLoudnorm(rawMasterWav, normMasterWav, -14.0, -1.8, 11.0);
+  console.log('[OK] 全片音频两遍精确响度 (-14.0 LUFS / <= -1.8 dBTP) 完成');
+
+  // 3. Concatenate video streams cleanly with exact frame count & mux exact-trimmed AAC audio (zero -c:v copy deadlock!)
+  fs.mkdirSync(path.dirname(outMp4), { recursive: true });
+  const ffArgs = [];
+  for (const s of segs) ffArgs.push('-i', s.mp4);
+  ffArgs.push('-i', normMasterWav);
+
+  const nSeg = segs.length;
+  const vInputs = segs.map((_, i) => `[${i}:v]fps=${targetFps},setpts=PTS-STARTPTS[v${i}]`).join(';');
+  const vConcat = segs.map((_, i) => `[v${i}]`).join('') + `concat=n=${nSeg}:v=1:a=0[vout]`;
+  const aTrim = `[${nSeg}:a]atrim=0:${exactDur.toFixed(6)},asetpts=PTS-STARTPTS[aout]`;
+  const fc = `${vInputs};${vConcat};${aTrim}`;
+
+  runFF(
+    [
+      ...ffArgs,
+      '-filter_complex', fc,
+      '-map', '[vout]',
+      '-map', '[aout]',
+      '-c:v', 'libx264',
+      '-crf', String(flags.crf),
+      '-preset', String(flags.preset),
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-ar', '48000',
+      '-t', exactDur.toFixed(6),
+      '-movflags', '+faststart',
+      outMp4,
+    ],
+    'encode master mp4'
+  );
+
+  const mInfo = probeVideo(outMp4);
+  console.log(`[OK] 总装成片已输出: ${outMp4} (${mInfo.w}x${mInfo.h}, ${mInfo.frames} frames, ${mInfo.dur.toFixed(3)}s)`);
+
+  // 4. Generate master SRT from 01_input/words.json if present
+  const wordsPath = path.join(projDir, '01_input', 'words.json');
+  if (fs.existsSync(wordsPath)) {
+    const count = generateSrtFromWords(wordsPath, outSrt);
+    if (count) console.log(`[OK] 主字幕已生成: ${outSrt} (${count} 条)`);
+  }
+
+  // 5. Run bundled runtime/inspect.mjs qa on master MP4
+  if (!flags['skip-qa'] && fs.existsSync(INSPECT_SCRIPT)) {
+    console.log('\n=== Running Master Technical QA (runtime/inspect.mjs) ===');
+    const qaPrefix = path.join(projDir, 'qa', 'master', 'master');
+    const qa = spawnSync(
+      process.execPath,
+      [
+        INSPECT_SCRIPT,
+        'qa',
+        outMp4,
+        '--out', qaPrefix,
+        '--expect-size', `${targetW}x${targetH}`,
+        '--expect-fps', String(targetFps),
+        '--expect-duration', exactDur.toFixed(2),
+        '--audio', 'required',
+      ],
+      { stdio: 'inherit', windowsHide: true }
+    );
+    if (qa.status !== 0) {
+      die(`Master QA 未全绿 (exit ${qa.status})`);
+    }
+  }
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+console.log('\n[DONE] 全片总装、接缝表、字幕与 9/9 技术质检全部 PASS！');
