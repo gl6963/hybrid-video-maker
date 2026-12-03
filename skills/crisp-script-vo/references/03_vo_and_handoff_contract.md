@@ -1,4 +1,4 @@
-# 03｜配音对齐与下游交接契约
+﻿# 03｜配音对齐与下游交接契约
 
 本技能的终点，就是下游动画技能 `hybrid-code-video` 的唯一起点（Step 1）。交接包必须一次过审，零手工修补。
 
@@ -30,7 +30,7 @@
 - **推荐本地缓存双模型**（环境变量 `AUDIOCPP_ASR_MODEL` / `AUDIOCPP_ALIGNER_MODEL`）：
   - `Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf`（用于 >25s 长音频离线切块锚定）
   - `Qwen3-ForcedAligner-0.6B-GGUF/qwen3-forced-aligner-0.6b-q8_0.gguf`（GPU 130× 实时，0.01s 词级强对齐，无需联网下载任何模型）
-- **长音频免漂移机制**：`Qwen3` 音频编码器单次输入上限约 30 秒，因此统一使用 **`scripts/produce_vo.py`**（内部调用 `scripts/align_audiocpp.py`）：先按真实声学静音切 ≤ 25s 物理窗 → 用本地 `Qwen3-ASR-1.7B` 识别每窗真实口语并与 `script_final.md` 精确对齐切出原稿子串 → 交 `Qwen3-ForcedAligner-0.6B` 强对齐后拼回全局 `words.json`，直接保留原稿中的 `Anthropic`、`OpenAI` 等中英专有名词，零漂移、零错拼！
+- **真实编码上限与长音频免漂移机制**：`Qwen3-ForcedAligner-0.6B` 内嵌 `config.json` 中 `max_source_positions = 1500`（每音频 token `80ms`），因此在 `audio.cpp` 裸调 `--task align` 时真实单次硬上限为 **`120.0 秒`**（实测 `115s` 通过、`120s` 报错），**并非 30 秒**！`scripts/align_audiocpp.py`（V3）据此自动分流：1) **≤ 110 秒**单次直通零切块；2) **> 110 秒**先跑原生单命令 `qwen3_asr + qwen3_asr.forced_aligner_model_path`（支持任意时长）取得全片真实声学词时间，再按句间静音中点 ≤ 95s 极少次切块交 `--task align` 精对齐；3) **禁止静默盲切**，无 ASR 模型或 `--seed-words` 时直接报错退出。
 
 ### 3. 定稿后按需采集实证素材（预设集成双检索技能 + 10 秒防反爬纪律）
 - **网页/公告/报道高清截图**：调用 `.agents/skills/web-screenshot/web_screenshot.py --timeout 15000`（复用本机 Chromium 缓存，支持 `--actions` 点击进入文章、滚动多屏抓取）。若目标官网触发人机校验或 >10s 超时，**严禁等待或绕过**，立即切换至公开权威媒体（TechCrunch/Reuters/CNBC/SEC）截图。

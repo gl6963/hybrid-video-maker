@@ -2,6 +2,16 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [1.1.1] - 2026-12-03
+
+### Fixed
+- **Root Cause of Subtitle-Audio Desync (`align_audiocpp.py` V3)**:
+  - Corrected audio encoder ceiling to the true measured `audio.cpp` limit (`max_source_positions = 1500` × `80ms` = `120.0s`, verified `115s PASS` / `120s FAIL`).
+  - Audio `<= 110.0s` now executes as a **single direct `--task align` pass** with zero chunking (~1.2s).
+  - Audio `> 110.0s` runs a single native `audio.cpp` `qwen3_asr + qwen3_asr.forced_aligner_model_path` anchor pass (`return_timestamps=true`, `clamp_timestamps_to_audio=true`), cuts strictly at inter-sentence silence midpoints (`<= 95s` per chunk, e.g. only 1 cut for 165s), and refuses silent character-ratio blind chunking unless explicitly overridden (`--allow-ratio-fallback`).
+- **Single Source of Truth Subtitles (`hybrid-stage.js`)**:
+  - Added `buildSubtitlesFromWords()` and `loadSubtitlesFromWordsUrl()` to `skills/hybrid-code-video/assets/starter/hybrid-stage.js` and updated `SKILL.md` + `segment_task.template.md` to forbid hand-copied hardcoded `SUBS` arrays in segment HTML.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

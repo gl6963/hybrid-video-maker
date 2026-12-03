@@ -4,6 +4,63 @@
 
 import { seededRng } from './motion-kit.js';
 
+// 从 words.json 直接动态切分单行字幕轨（单一真相源，严禁在分段 HTML 里手抄硬编码 SUBS 导致字幕与配音脱节）
+export function buildSubtitlesFromWords(wordsData, { maxChars = 20, pauseGap = 0.42 } = {}) {
+  const words = Array.isArray(wordsData) ? wordsData : (wordsData?.words || []);
+  if (!words.length) return [];
+  const cues = [];
+  let cur = [];
+  let curLen = 0;
+
+  const weightOf = (w) => (/^[\u4e00-\u9fff]+$/.test(w) ? w.length : Math.max(1.5, w.length * 0.65));
+  const flush = () => {
+    if (!cur.length) return;
+    let text = '';
+    for (let i = 0; i < cur.length; i++) {
+      const w = String(cur[i].word || '').trim();
+      if (!w) continue;
+      const prev = i > 0 ? String(cur[i - 1].word || '').trim() : '';
+      const needSpace = prev && /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(w);
+      text += (needSpace ? ' ' : '') + w;
+    }
+    text = text.replace(/[，。！？；：、,.!?;:]+$/g, '').trim();
+    if (text) {
+      cues.push({
+        start: Number(cur[0].start),
+        end: Math.max(Number(cur[0].start) + 0.25, Number(cur[cur.length - 1].end)),
+        text,
+      });
+    }
+    cur = [];
+    curLen = 0;
+  };
+
+  for (const w of words) {
+    const token = String(w.word || '').trim();
+    if (!token) continue;
+    const gap = cur.length ? Number(w.start) - Number(cur[cur.length - 1].end) : 0;
+    const wt = weightOf(token);
+    if (cur.length && (curLen + wt > maxChars || gap >= pauseGap)) flush();
+    cur.push(w);
+    curLen += wt;
+  }
+  flush();
+
+  for (let i = 0; i < cues.length - 1; i++) {
+    if (cues[i].end > cues[i + 1].start) {
+      cues[i].end = Math.max(cues[i].start + 0.1, cues[i + 1].start - 0.02);
+    }
+  }
+  return cues;
+}
+
+export async function loadSubtitlesFromWordsUrl(url = './words.json', opts = {}) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+  const data = await res.json();
+  return buildSubtitlesFromWords(data, opts);
+}
+
 export function createHybridStage({
   stageEl,
   W = 1920,

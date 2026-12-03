@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """
-align_audiocpp.py — 调用本机 audio.cpp (Qwen3-ForcedAligner-0.6B-GGUF + 可选 Qwen3-ASR-1.7B-GGUF, CUDA/CPU)
-对任意长度配音做 0.01s 声学词级强制对齐，自动处理 Qwen3 编码器 ~28s 单窗上限，
-输出与下游 hybrid-code-video 完全兼容的 01_input/words.json。
+align_audiocpp.py (V3) — 调用本机 audio.cpp (Qwen3-ForcedAligner-0.6B-GGUF + 原生 Qwen3-ASR 联合锚定)
+产出 0.01s 声学词级强制对齐与零漂移 01_input/words.json。
 
-环境变量配置（或通过 --cli / --model / --asr-model 显式传入）：
-  AUDIOCPP_CLI            audiocpp_cli 可执行文件路径（也可加入 PATH 自动发现）
-  AUDIOCPP_ALIGNER_MODEL  Qwen3-ForcedAligner GGUF 模型路径
-  AUDIOCPP_ASR_MODEL      可选 Qwen3-ASR GGUF 模型路径（用于长音频离线切块锚定）
+真实工程边界（经模型内嵌 config.json 与实测核定）：
+  - Qwen3-ForcedAligner-0.6B 编码器位置上限 max_source_positions = 1500（每 token 80ms），
+    因此在 audio.cpp 中裸调 --task align 的真实单次硬上限为 120.0 秒（实测 115s 通过，120s 报错）。
+  - 并非 30 秒上限！因此：
+    1) 时长 <= 110.0s：单次直通 --task align，零切块、零额外开销、100% 保留原稿专有名词；
+    2) 时长 >  110.0s：先用 audio.cpp 原生单命令 qwen3_asr + qwen3_asr.forced_aligner_model_path
+       （内置分块支持任意时长）取得全片真实声学词时间，再用 SequenceMatcher 映射回 script_final.md 句边界，
+       仅在句间静音中点按 <= 95.0s 做极少次切块（3 分钟音频只切 1 刀），最后交 --task align 做原稿专词精对齐；
+    3) 严禁静默退化为“按字数比例盲切块”（会导致切块边界 1-2.5s 字幕滞后）：若 >110s 且既无 ASR 模型又无
+       --seed-words，默认直接报错退出（除非显式传 --allow-ratio-fallback）。
 
-长音频免漂移机制（无需外部 seed_words）：
-  1. 先按真实声学静音窗将长音频切为 <=25s 的物理音频块（绝不从字中间拦腰切）；
-  2. 若本机存在 Qwen3-ASR-1.7B-GGUF（且未指定 --no-asr），逐块离线 ASR 识别出该块真实念出的内容，
-     再用 SequenceMatcher 将 ASR 序列与原稿 script_final.md 精确锚定，算出每块对应的精确原稿子串；
-  3. 用 Qwen3-ForcedAligner-0.6B-GGUF 对 (物理块WAV, 精确原稿子串) 做 0.01s CUDA 强对齐；
-  4. 拼接全局词流后统一映射回 script_final.md 逐行 segments，保留全部英文专有名词零错拼、零长音频漂移。
+路径解析优先级（零本机硬编码）：
+  1. 命令行参数 --cli / --model / --asr-model
+  2. 环境变量 AUDIOCPP_CLI / AUDIOCPP_ALIGNER_MODEL / AUDIOCPP_ASR_MODEL
+  3. 用户本机配置文件 ~/.config/crisp-script-vo/paths.json
+  4. 系统 PATH 中的 audiocpp_cli 或 ~/audio.cpp/
 
 用法:
-  python align_audiocpp.py --audio <voice.wav> --script <script_final.md> --out <words.json> [--seed-words <existing_words.json>] [--no-asr]
+  python align_audiocpp.py --audio <voice.wav> --script <script_final.md> --out <words.json> [--seed-words <seed.json>]
 """
 
 import argparse
@@ -30,13 +34,29 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+ALIGN_SR = 16000
+DIRECT_MAX_SEC = 110.0     # 安全低于 audio.cpp 实测 120.0s (1500 tokens * 80ms) 上限
+DEFAULT_CHUNK_SEC = 95.0   # 超长音频按句间静音切块上限（3分钟仅切1刀）
 _BIN_NAME = "audiocpp_cli.exe" if os.name == "nt" else "audiocpp_cli"
 
 
+def _load_local_cfg() -> dict:
+    cfg = Path.home() / ".config" / "crisp-script-vo" / "paths.json"
+    if cfg.exists():
+        try:
+            return json.loads(cfg.read_text(encoding="utf-8-sig"))
+        except Exception:
+            return {}
+    return {}
+
+
+_LOCAL_CFG = _load_local_cfg()
+
+
 def _resolve_default_cli() -> Path:
-    env_val = os.environ.get("AUDIOCPP_CLI")
-    if env_val:
-        return Path(env_val).expanduser()
+    val = os.environ.get("AUDIOCPP_CLI") or _LOCAL_CFG.get("AUDIOCPP_CLI")
+    if val:
+        return Path(val).expanduser()
     found = shutil.which("audiocpp_cli")
     if found:
         return Path(found)
@@ -44,9 +64,9 @@ def _resolve_default_cli() -> Path:
 
 
 def _resolve_default_model(env_key: str, rel_subpath: str, cli_path: Path) -> Path:
-    env_val = os.environ.get(env_key)
-    if env_val:
-        return Path(env_val).expanduser()
+    val = os.environ.get(env_key) or _LOCAL_CFG.get(env_key)
+    if val:
+        return Path(val).expanduser()
     return cli_path.parent / "models" / rel_subpath
 
 
@@ -61,196 +81,140 @@ DEFAULT_ASR_MODEL = _resolve_default_model(
     "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf",
     DEFAULT_CLI,
 )
-SR = 16000
 
 
-def probe_duration(path: Path) -> float:
+def probe_audio_info(path: Path) -> tuple[float, int]:
     out = subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(path)
-    ], text=True).strip()
-    return round(float(out), 3)
-
-
-def detect_silences(wav_path: Path, total_dur: float, noise_db: str = "-34dB", min_d: float = 0.22):
-    res = subprocess.run([
-        "ffmpeg", "-nostdin", "-i", str(wav_path), "-af", f"silencedetect=noise={noise_db}:d={min_d}",
-        "-f", "null", "-"
-    ], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    silences = []
-    s0 = None
-    for line in res.stderr.splitlines():
-        m1 = re.search(r"silence_start:\s*([0-9.]+)", line)
-        m2 = re.search(r"silence_end:\s*([0-9.]+)", line)
-        if m1:
-            s0 = float(m1.group(1))
-        if m2 and s0 is not None:
-            silences.append((s0, float(m2.group(1))))
-            s0 = None
-    if s0 is not None:
-        silences.append((s0, total_dur))
-    return silences
-
-
-def count_spoken_weight(text: str) -> float:
-    cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
-    en = len(re.findall(r"[A-Za-z0-9]+(?:\.[0-9]+)?", text))
-    return max(1.0, cjk + en * 1.8)
-
-
-def plan_acoustic_windows(total_dur: float, silences, soft_silences, max_chunk_sec: float = 25.0):
-    """Slice audio purely at real acoustic pauses so every window is <= max_chunk_sec."""
-    if total_dur <= max_chunk_sec:
-        return [(0.0, total_dur)]
-
-    mids_primary = sorted((ss + se) / 2.0 for ss, se in silences if 0.3 < (ss + se) / 2.0 < total_dur - 0.3)
-    mids_soft = sorted((ss + se) / 2.0 for ss, se in soft_silences if 0.3 < (ss + se) / 2.0 < total_dur - 0.3)
-
-    windows = []
-    cur = 0.0
-    while total_dur - cur > max_chunk_sec:
-        limit = cur + max_chunk_sec
-        min_next = cur + max(6.0, max_chunk_sec * 0.45)
-        cands = [m for m in mids_primary if min_next <= m <= limit]
-        if not cands:
-            cands = [m for m in mids_soft if min_next <= m <= limit]
-        if not cands:
-            cands = [m for m in mids_primary + mids_soft if cur + 2.0 <= m <= limit]
-        cut = round(cands[-1], 3) if cands else round(limit, 3)
-        windows.append((cur, cut))
-        cur = cut
-    if total_dur - cur > 0.05:
-        windows.append((cur, total_dur))
-    return windows
-
-
-def plan_chunks_seeded(lines, total_dur, silences, seed_segments=None, max_chunk_sec=25.0):
-    """Group verbatim lines into <= max_chunk_sec windows using seed_segments or char-weight ratio."""
-    if total_dur <= max_chunk_sec:
-        return [{"text": " ".join(lines), "start": 0.0, "end": total_dur}]
-
-    line_ends = []
-    if seed_segments and len(seed_segments) == len(lines):
-        for s in seed_segments:
-            line_ends.append(float(s["end"]))
-    else:
-        weights = [count_spoken_weight(ln) for ln in lines]
-        wtotal = sum(weights)
-        acc = 0.0
-        for w in weights:
-            acc += w
-            est = total_dur * (acc / wtotal)
-            best = est
-            best_d = 1.8
-            for ss, se in silences:
-                mid = (ss + se) / 2.0
-                if abs(mid - est) < best_d:
-                    best_d = abs(mid - est)
-                    best = mid
-            line_ends.append(best)
-    line_ends[-1] = total_dur
-
-    chunks = []
-    cur_lines = []
-    chunk_start = 0.0
-    for idx, ln in enumerate(lines):
-        est_end = line_ends[idx]
-        if cur_lines and (est_end - chunk_start) > max_chunk_sec:
-            prev_end = line_ends[idx - 1]
-            cut = prev_end
-            for ss, se in silences:
-                mid = (ss + se) / 2.0
-                if abs(mid - prev_end) < 0.7:
-                    cut = mid
-                    break
-            cut = round(min(total_dur, max(chunk_start + 1.0, cut)), 3)
-            chunks.append({"text": " ".join(cur_lines), "start": chunk_start, "end": cut})
-            cur_lines = [ln]
-            chunk_start = cut
-        else:
-            cur_lines.append(ln)
-    if cur_lines:
-        chunks.append({"text": " ".join(cur_lines), "start": chunk_start, "end": total_dur})
-    return chunks
+        "ffprobe", "-v", "error", "-print_format", "json",
+        "-show_format", "-show_streams", str(path)
+    ], text=True)
+    j = json.loads(out)
+    dur = round(float(j["format"]["duration"]), 3)
+    sr = ALIGN_SR
+    for s in j.get("streams", []):
+        if s.get("codec_type") == "audio" and s.get("sample_rate"):
+            sr = int(s["sample_rate"])
+            break
+    return dur, sr
 
 
 def normalize_with_map(text: str):
-    """Return (normalized_str, orig_index_for_each_norm_char)."""
-    norm_chars = []
+    chars = []
     idx_map = []
     for i, ch in enumerate(text):
         if re.match(r"[\u4e00-\u9fffA-Za-z0-9]", ch):
-            norm_chars.append(ch.lower())
+            chars.append(ch.lower())
             idx_map.append(i)
-    return "".join(norm_chars), idx_map
+    return "".join(chars), idx_map
 
 
-def run_asr_chunk(cli: Path, asr_model: Path, backend: str, chunk_wav: Path, out_txt: Path) -> str:
+def run_native_asr_anchor(cli: Path, asr_model: Path, aligner_model: Path, backend: str, audio_path: Path, input_sr: int, tdir: Path):
+    """Run ONE native audio.cpp qwen3_asr + forced_aligner_model_path pass over arbitrary-length audio."""
+    out_words = tdir / "anchor_words.json"
+    out_txt = tdir / "anchor_text.txt"
     cmd = [
         str(cli),
         "--task", "asr",
         "--family", "qwen3_asr",
         "--model", str(asr_model),
         "--backend", backend,
-        "--audio", str(chunk_wav),
+        "--session-option", f"qwen3_asr.forced_aligner_model_path={aligner_model}",
+        "--request-option", "return_timestamps=true",
+        "--request-option", "audio_chunk_mode=fixed",
+        "--request-option", "audio_chunk_duration_sec=30",
+        "--request-option", "clamp_timestamps_to_audio=true",
+        "--audio", str(audio_path),
         "--language", "Chinese",
         "--text-out", str(out_txt),
+        "--words-out", str(out_words),
     ]
+    if backend == "cuda":
+        cmd.extend(["--session-option", "perf_mode=cuda_perf"])
+
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if res.returncode != 0 or not out_txt.exists():
-        raise RuntimeError(f"audiocpp_cli asr failed (rc={res.returncode}): {res.stderr[-400:]}")
-    return out_txt.read_text(encoding="utf-8-sig", errors="replace").strip()
+    if res.returncode != 0 or not out_words.exists():
+        raise RuntimeError(f"native qwen3_asr anchor failed (rc={res.returncode}): {res.stderr[-500:]}")
+
+    raw = json.loads(out_words.read_text(encoding="utf-8"))
+    words = []
+    for tok in raw:
+        w = str(tok.get("word", "")).strip()
+        if not w:
+            continue
+        s = round(float(tok["start_sample"]) / input_sr, 3)
+        e = round(float(tok["end_sample"]) / input_sr, 3)
+        words.append({"word": w, "start": s, "end": max(s, e)})
+    return words
 
 
-def match_asr_chunks_to_script(full_script: str, asr_texts: list[str]) -> list[str]:
-    """
-    Align concatenated ASR chunk transcripts against the verbatim full_script using SequenceMatcher,
-    then slice full_script cleanly into exact verbatim substrings per acoustic chunk.
-    """
-    norm_script, idx_map = normalize_with_map(full_script)
-    if not norm_script:
-        return [full_script] + [""] * (len(asr_texts) - 1)
+def anchor_lines_from_asr_words(lines: list[str], asr_words: list[dict], duration: float) -> list[dict]:
+    """Map native ASR word timestamps onto verbatim script_final.md lines via SequenceMatcher."""
+    asr_chars = []
+    asr_times = []
+    for w in asr_words:
+        nw = re.sub(r"[^\w\u4e00-\u9fff]+", "", w["word"]).lower()
+        for ch in nw:
+            asr_chars.append(ch)
+            asr_times.append((w["start"], w["end"]))
+    asr_str = "".join(asr_chars)
 
-    asr_norms = [normalize_with_map(t)[0] for t in asr_texts]
-    asr_concat = "".join(asr_norms)
-    if not asr_concat:
-        # Fallback: proportional split
-        n = len(asr_texts)
-        step = max(1, len(full_script) // n)
-        return [full_script[i * step:(i + 1) * step if i < n - 1 else len(full_script)] for i in range(n)]
+    script_norms = [re.sub(r"[^\w\u4e00-\u9fff]+", "", ln).lower() for ln in lines]
+    script_concat = "".join(script_norms)
+    if not asr_str or not script_concat:
+        raise RuntimeError("ASR anchor or script text is empty")
 
-    sm = difflib.SequenceMatcher(None, asr_concat, norm_script, autojunk=False)
-    blocks = sm.get_matching_blocks()  # (a, b, size)
+    sm = difflib.SequenceMatcher(None, script_concat, asr_str, autojunk=False)
+    blocks = sm.get_matching_blocks()
 
-    def map_asr_pos_to_script_norm(pos: int) -> int:
-        # Interpolate/lookup using matching blocks
+    def map_script_char_to_asr_idx(pos: int) -> int:
         prev_a, prev_b = 0, 0
         for a, b, sz in blocks:
             if pos < a:
-                # Between previous block end and current block start
                 ratio = (pos - prev_a) / max(1, a - prev_a)
-                return int(round(prev_b + ratio * (b - prev_b)))
-            if a <= pos <= a + sz:
-                return b + (pos - a)
+                return max(0, min(len(asr_times) - 1, int(round(prev_b + ratio * (b - prev_b)))))
+            if a <= pos < a + sz:
+                return max(0, min(len(asr_times) - 1, b + (pos - a)))
             prev_a, prev_b = a + sz, b + sz
-        return len(norm_script)
+        return len(asr_times) - 1
 
-    # Compute exact cut boundaries in full_script
-    cuts_orig = [0]
+    anchored = []
     acc = 0
-    for i in range(len(asr_norms) - 1):
-        acc += len(asr_norms[i])
-        b_norm = map_asr_pos_to_script_norm(acc)
-        b_norm = max(0, min(len(idx_map), b_norm))
-        orig_pos = idx_map[b_norm] if b_norm < len(idx_map) else len(full_script)
-        # Avoid splitting inside an ASCII word/number token
-        while 0 < orig_pos < len(full_script) and re.match(r"[A-Za-z0-9.]", full_script[orig_pos - 1]) and re.match(r"[A-Za-z0-9.]", full_script[orig_pos]):
-            orig_pos += 1
-        orig_pos = max(cuts_orig[-1], min(len(full_script), orig_pos))
-        cuts_orig.append(orig_pos)
-    cuts_orig.append(len(full_script))
+    for idx, (ln, sn) in enumerate(zip(lines, script_norms), 1):
+        if not sn:
+            t_cur = anchored[-1]["end"] if anchored else 0.0
+            anchored.append({"line_no": idx, "text": ln, "start": t_cur, "end": t_cur})
+            continue
+        i0 = map_script_char_to_asr_idx(acc)
+        i1 = map_script_char_to_asr_idx(acc + len(sn) - 1)
+        acc += len(sn)
+        s_t = asr_times[i0][0]
+        e_t = max(s_t, asr_times[i1][1])
+        anchored.append({"line_no": idx, "text": ln, "start": round(s_t, 3), "end": round(min(duration, e_t), 3)})
+    return anchored
 
-    return [full_script[cuts_orig[i]:cuts_orig[i + 1]].strip() for i in range(len(asr_texts))]
+
+def plan_sentence_chunks(anchored_lines: list[dict], duration: float, max_chunk_sec: float) -> list[dict]:
+    """
+    Pack whole verbatim sentences into <= max_chunk_sec windows, cutting strictly
+    at the midpoint of inter-sentence silence so NO sentence is ever clipped.
+    """
+    chunks = []
+    cur = []
+    chunk_start = 0.0
+    for idx, item in enumerate(anchored_lines):
+        if cur and (item["end"] - chunk_start) > max_chunk_sec:
+            prev_end = cur[-1]["end"]
+            next_start = item["start"]
+            # Midpoint of clean silence between prev sentence and next sentence
+            cut = round(max(chunk_start + 1.0, min(duration - 0.1, (prev_end + next_start) / 2.0)), 3)
+            chunks.append({"lines": cur, "start": chunk_start, "end": cut})
+            cur = [item]
+            chunk_start = cut
+        else:
+            cur.append(item)
+    if cur:
+        chunks.append({"lines": cur, "start": chunk_start, "end": duration})
+    return chunks
 
 
 def run_align_chunk(cli: Path, model: Path, backend: str, chunk_wav: Path, text: str, out_json: Path):
@@ -260,6 +224,7 @@ def run_align_chunk(cli: Path, model: Path, backend: str, chunk_wav: Path, text:
         "--family", "qwen3_forced_aligner",
         "--model", str(model),
         "--backend", backend,
+        "--request-option", "clamp_timestamps_to_audio=true",
         "--audio", str(chunk_wav),
         "--text", text,
         "--language", "Chinese",
@@ -267,33 +232,40 @@ def run_align_chunk(cli: Path, model: Path, backend: str, chunk_wav: Path, text:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0 or not out_json.exists():
-        raise RuntimeError(f"audiocpp_cli align failed (rc={res.returncode}): {res.stderr[-400:]}")
+        raise RuntimeError(f"audiocpp_cli align failed (rc={res.returncode}): {res.stderr[-500:]}")
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
-def map_words_to_lines(lines, all_words, duration):
-    """Map the complete global word stream back onto original script_final.md lines."""
+def map_chunk_words_to_lines(chunk_lines: list[dict], aligned_tokens: list[dict], offset_sec: float):
+    words = []
+    for tok in aligned_tokens:
+        w = str(tok.get("word", "")).strip()
+        if not w:
+            continue
+        s = round(offset_sec + float(tok["start_sample"]) / ALIGN_SR, 2)
+        e = round(offset_sec + float(tok["end_sample"]) / ALIGN_SR, 2)
+        words.append({"word": w, "start": s, "end": max(s, e)})
+
     segments = []
     pos = 0
-    n = len(all_words)
-    for line_no, line_text in enumerate(lines, 1):
-        target = re.sub(r"[^\w\u4e00-\u9fff]+", "", line_text).lower()
-        seg_start = all_words[pos]["start"] if pos < n else round(duration, 2)
+    n = len(words)
+    for item in chunk_lines:
+        target = re.sub(r"[^\w\u4e00-\u9fff]+", "", item["text"]).lower()
+        seg_start = words[pos]["start"] if pos < n else round(offset_sec, 2)
         consumed = ""
         last_pos = pos
         while pos < n and len(consumed) < len(target):
-            norm_tok = re.sub(r"[^\w\u4e00-\u9fff]+", "", all_words[pos]["word"]).lower()
-            consumed += norm_tok
+            consumed += re.sub(r"[^\w\u4e00-\u9fff]+", "", words[pos]["word"]).lower()
             last_pos = pos
             pos += 1
-        seg_end = all_words[min(last_pos, n - 1)]["end"] if n > 0 else seg_start
+        seg_end = words[min(last_pos, n - 1)]["end"] if n > 0 else seg_start
         segments.append({
-            "id": f"s{line_no:02d}",
-            "text": line_text,
+            "id": f"s{item['line_no']:02d}",
+            "text": item["text"],
             "start": seg_start,
             "end": max(seg_start, seg_end),
         })
-    return segments
+    return words, segments
 
 
 def main():
@@ -301,13 +273,14 @@ def main():
     ap.add_argument("--audio", required=True)
     ap.add_argument("--script", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--seed-words", default=None, help="Optional rough words.json to guide chunk cuts on long audio")
+    ap.add_argument("--seed-words", default=None, help="Optional trusted words.json with sentence timestamps")
     ap.add_argument("--cli", default=str(DEFAULT_CLI))
     ap.add_argument("--model", default=str(DEFAULT_MODEL))
     ap.add_argument("--asr-model", default=str(DEFAULT_ASR_MODEL))
-    ap.add_argument("--no-asr", action="store_true", help="Disable offline Qwen3-ASR chunk anchoring fallback")
+    ap.add_argument("--no-asr", action="store_true", help="Disable native Qwen3-ASR anchoring")
+    ap.add_argument("--allow-ratio-fallback", action="store_true", help="Explicitly allow risky char-ratio chunking when >110s and no ASR/seed available")
     ap.add_argument("--backend", default="cuda")
-    ap.add_argument("--max-chunk-sec", type=float, default=25.0)
+    ap.add_argument("--max-chunk-sec", type=float, default=DEFAULT_CHUNK_SEC)
     args = ap.parse_args()
 
     audio_path = Path(args.audio)
@@ -318,92 +291,84 @@ def main():
     asr_model_path = Path(args.asr_model)
 
     if not cli_path.exists():
-        raise SystemExit(f"[ERROR] 未找到 audio.cpp CLI: {cli_path}（请设置环境变量 AUDIOCPP_CLI 或传 --cli）")
+        raise SystemExit(f"[ERROR] 未找到 audio.cpp CLI: {cli_path}（请设置 AUDIOCPP_CLI / ~/.config/crisp-script-vo/paths.json 或传 --cli）")
     if not model_path.exists():
-        raise SystemExit(f"[ERROR] 未找到 Qwen3-ForcedAligner 模型: {model_path}（请设置环境变量 AUDIOCPP_ALIGNER_MODEL 或传 --model）")
+        raise SystemExit(f"[ERROR] 未找到 Qwen3-ForcedAligner 模型: {model_path}（请设置 AUDIOCPP_ALIGNER_MODEL 或传 --model）")
 
     raw_script = script_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip()
     lines = [ln.strip() for ln in raw_script.split("\n") if ln.strip()]
-    full_script = " ".join(lines)
-    duration = probe_duration(audio_path)
-    silences = detect_silences(audio_path, duration, noise_db="-34dB", min_d=0.22)
-
-    seed_segs = None
-    if args.seed_words and Path(args.seed_words).exists():
-        try:
-            seed_segs = json.loads(Path(args.seed_words).read_text(encoding="utf-8-sig")).get("segments")
-        except Exception:
-            seed_segs = None
-
-    use_asr_anchor = (
-        duration > args.max_chunk_sec
-        and not seed_segs
-        and not args.no_asr
-        and asr_model_path.exists()
-    )
+    duration, input_sr = probe_audio_info(audio_path)
 
     all_words = []
-    provenance_mode = "single-pass"
+    all_segments = []
+    anchor_ref = None
 
     with tempfile.TemporaryDirectory() as td:
         tdir = Path(td)
-        if use_asr_anchor:
-            provenance_mode = "acoustic-chunks + Qwen3-ASR-1.7B anchor + Qwen3-ForcedAligner-0.6B"
-            soft_silences = detect_silences(audio_path, duration, noise_db="-28dB", min_d=0.12)
-            windows = plan_acoustic_windows(duration, silences, soft_silences, max_chunk_sec=args.max_chunk_sec)
-            print(f"[align_audiocpp] audio={duration}s | lines={len(lines)} | acoustic_windows={len(windows)} | mode=ASR-anchored (backend={args.backend})")
 
-            wavs = []
-            asr_texts = []
-            for ci, (ws, we) in enumerate(windows):
-                c_wav = tdir / f"c{ci:02d}.wav"
-                c_txt = tdir / f"c{ci:02d}_asr.txt"
-                dur_c = max(0.2, we - ws)
-                subprocess.run([
-                    "ffmpeg", "-nostdin", "-y", "-ss", f"{ws:.3f}", "-t", f"{dur_c:.3f}",
-                    "-i", str(audio_path), "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(c_wav)
-                ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                asr_t = run_asr_chunk(cli_path, asr_model_path, args.backend, c_wav, c_txt)
-                wavs.append((ws, we, c_wav))
-                asr_texts.append(asr_t)
-                print(f"  [ASR] chunk {ci + 1}/{len(windows)} [{ws:.2f}->{we:.2f}s]: {len(asr_t)} chars")
-
-            verbatim_chunks = match_asr_chunks_to_script(full_script, asr_texts)
-            chunks_to_align = [
-                {"start": ws, "end": we, "wav": c_wav, "text": vtext}
-                for (ws, we, c_wav), vtext in zip(wavs, verbatim_chunks)
-            ]
+        if duration <= min(DIRECT_MAX_SEC, args.max_chunk_sec + 15.0):
+            # Case 1: Single-pass direct alignment (<= 110s, zero chunking, zero drift!)
+            provenance_mode = "direct-single-pass Qwen3-ForcedAligner-0.6B"
+            chunks = [{
+                "lines": [{"line_no": i, "text": ln, "start": 0.0, "end": duration} for i, ln in enumerate(lines, 1)],
+                "start": 0.0,
+                "end": duration,
+            }]
+            print(f"[align_audiocpp] audio={duration}s <= {DIRECT_MAX_SEC:.0f}s | mode=DIRECT 1-shot (0 cuts, backend={args.backend})")
         else:
-            provenance_mode = "seed-guided + Qwen3-ForcedAligner-0.6B" if seed_segs else "silence-ratio + Qwen3-ForcedAligner-0.6B"
-            planned = plan_chunks_seeded(lines, duration, silences, seed_segments=seed_segs, max_chunk_sec=args.max_chunk_sec)
-            print(f"[align_audiocpp] audio={duration}s | lines={len(lines)} | chunks={len(planned)} | mode={provenance_mode} (backend={args.backend})")
-            chunks_to_align = []
-            for ci, ch in enumerate(planned):
-                c_wav = tdir / f"c{ci:02d}.wav"
-                dur_c = max(0.2, ch["end"] - ch["start"])
-                subprocess.run([
-                    "ffmpeg", "-nostdin", "-y", "-ss", f"{ch['start']:.3f}", "-t", f"{dur_c:.3f}",
-                    "-i", str(audio_path), "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(c_wav)
-                ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                chunks_to_align.append({"start": ch["start"], "end": ch["end"], "wav": c_wav, "text": ch["text"]})
+            # Case 2 / 3: Audio > 110s — MUST anchor sentence boundaries acoustically (NEVER blind ratio!)
+            seed_segs = None
+            if args.seed_words and Path(args.seed_words).exists():
+                seed_segs = json.loads(Path(args.seed_words).read_text(encoding="utf-8-sig")).get("segments")
 
-        for ci, ch in enumerate(chunks_to_align):
-            if not ch["text"].strip():
-                continue
+            if seed_segs and len(seed_segs) == len(lines):
+                provenance_mode = "seed-anchored sentence-chunks + Qwen3-ForcedAligner-0.6B"
+                anchor_ref = [
+                    {"line_no": i, "text": ln, "start": float(s["start"]), "end": float(s["end"])}
+                    for i, (ln, s) in enumerate(zip(lines, seed_segs), 1)
+                ]
+            elif (not args.no_asr) and asr_model_path.exists():
+                provenance_mode = "native qwen3_asr+aligner anchor -> sentence-chunks Qwen3-ForcedAligner-0.6B"
+                print(f"[align_audiocpp] audio={duration}s > {DIRECT_MAX_SEC:.0f}s | Pass 1: native qwen3_asr+aligner anchor (1-call)...")
+                asr_words = run_native_asr_anchor(cli_path, asr_model_path, model_path, args.backend, audio_path, input_sr, tdir)
+                anchor_ref = anchor_lines_from_asr_words(lines, asr_words, duration)
+                print(f"  [ANCHOR] mapped {len(asr_words)} acoustic words -> {len(anchor_ref)} verbatim sentences")
+            elif args.allow_ratio_fallback:
+                provenance_mode = "ratio-fallback (WARNING: unanchored) + Qwen3-ForcedAligner-0.6B"
+                weights = [max(1.0, len(re.findall(r'[\u4e00-\u9fff]', ln)) + len(re.findall(r'[A-Za-z0-9]+', ln)) * 1.8) for ln in lines]
+                wt = sum(weights)
+                acc = 0.0
+                anchor_ref = []
+                for i, (ln, w) in enumerate(zip(lines, weights), 1):
+                    s0 = duration * (acc / wt)
+                    acc += w
+                    s1 = duration * (acc / wt)
+                    anchor_ref.append({"line_no": i, "text": ln, "start": round(s0, 3), "end": round(s1, 3)})
+            else:
+                raise SystemExit(
+                    f"[ERROR] 音频时长 {duration}s 超过 Qwen3-ForcedAligner 单次编码上限 (~115s)，"
+                    f"且未找到 Qwen3-ASR 锚定模型 ({asr_model_path}) 或 --seed-words。\n"
+                    f"为防止字数比例盲切导致 1–2.5s 字幕不同步，已拒绝盲切！请配置 AUDIOCPP_ASR_MODEL 或显式传 --seed-words。"
+                )
+
+            chunks = plan_sentence_chunks(anchor_ref, duration, max_chunk_sec=min(args.max_chunk_sec, DIRECT_MAX_SEC - 5.0))
+            print(f"[align_audiocpp] Pass 2: {len(chunks)} clean sentence-boundary chunk(s) (max {args.max_chunk_sec:.0f}s, backend={args.backend})")
+
+        for ci, ch in enumerate(chunks):
+            c_wav = tdir / f"c{ci:02d}.wav"
             c_out = tdir / f"c{ci:02d}_align.json"
-            raw_toks = run_align_chunk(cli_path, model_path, args.backend, ch["wav"], ch["text"], c_out)
-            chunk_words = []
-            for tok in raw_toks:
-                w = str(tok.get("word", "")).strip()
-                if not w:
-                    continue
-                s = round(ch["start"] + float(tok["start_sample"]) / SR, 2)
-                e = round(ch["start"] + float(tok["end_sample"]) / SR, 2)
-                if e < s:
-                    e = s
-                chunk_words.append({"word": w, "start": s, "end": e})
-            all_words.extend(chunk_words)
-            print(f"  [ALIGN] chunk {ci + 1}/{len(chunks_to_align)} [{ch['start']:.2f}->{ch['end']:.2f}s]: {len(chunk_words)} tokens")
+            dur_c = max(0.2, ch["end"] - ch["start"])
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-y", "-ss", f"{ch['start']:.3f}", "-t", f"{dur_c:.3f}",
+                "-i", str(audio_path), "-ar", str(ALIGN_SR), "-ac", "1", "-c:a", "pcm_s16le", str(c_wav)
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            c_text = " ".join(item["text"] for item in ch["lines"])
+            raw_toks = run_align_chunk(cli_path, model_path, args.backend, c_wav, c_text, c_out)
+            w_list, s_list = map_chunk_words_to_lines(ch["lines"], raw_toks, ch["start"])
+            all_words.extend(w_list)
+            all_segments.extend(s_list)
+            print(f"  [ALIGN] chunk {ci + 1}/{len(chunks)} [{ch['start']:.2f}->{ch['end']:.2f}s] ({len(ch['lines'])} lines): {len(w_list)} tokens")
 
     # Enforce strict monotonic order & duration ceiling
     prev_s = 0.0
@@ -412,11 +377,25 @@ def main():
         w["end"] = max(w["start"], min(duration, w["end"]))
         prev_s = w["start"]
 
-    all_segments = map_words_to_lines(lines, all_words, duration)
+    # Built-in acoustic drift sanity check against native anchor
+    max_drift = 0.0
+    if anchor_ref and len(anchor_ref) == len(all_segments):
+        drifts = []
+        for a, s in zip(anchor_ref, all_segments):
+            ds = abs(s["start"] - a["start"])
+            max_drift = max(max_drift, ds)
+            if ds > 0.50:
+                drifts.append((s["id"], a["start"], s["start"], ds))
+        if drifts:
+            print(f"[WARN] 检测到 {len(drifts)} 句与声学锚点偏差 >0.50s（最大 {max_drift:.2f}s）:")
+            for sid, at, st, ds in drifts[:5]:
+                print(f"  {sid}: anchor={at:.2f}s vs aligned={st:.2f}s (delta={ds:.2f}s)")
+        else:
+            print(f"[OK] 声学漂移复核通过：全片 {len(all_segments)} 句最大偏差 {max_drift:.2f}s (<= 0.50s)")
 
     payload = {
         "duration": round(duration, 2),
-        "provenance": f"script_final.md + audio.cpp ({provenance_mode}, {args.backend})",
+        "provenance": f"script_final.md + audio.cpp ({provenance_mode}, chunks={len(chunks)}, max_drift={max_drift:.2f}s, {args.backend})",
         "words": all_words,
         "segments": all_segments,
     }

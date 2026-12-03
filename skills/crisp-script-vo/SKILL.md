@@ -1,7 +1,7 @@
----
+﻿---
 name: crisp-script-vo
 description: 干货口播成稿与词级时基封装技能（前置内容生产总控）。覆盖「定题与一手事实核验 → 骨架大纲 → 平直干脆体脱水成稿 → AI腔/报幕垫话/口播绊嘴自动体检 → 纯净提词器定稿 → 配音合成或真人录音 + 0.01s词级对齐与专有名词纠偏」。以“事实核验先于成稿、视觉配图后于定稿”为解耦铁律，产出零注释纯净提词稿与标准 01_input/ 时基交接包，无缝喂给下游 hybrid-code-video 技能。当用户需要写去AI味、不啰嗦的干货知识/评测/复盘视频口播稿，或需要将选题从零封装为带词级时间戳的配音输入包时调用。
-version: 1.1.0
+version: 1.1.1
 license: MIT
 ---
 
@@ -74,7 +74,7 @@ license: MIT
   - 直接运行单命令编排脚本 `scripts/produce_vo.py --project <project>`（一键串联 `lint --strict` → `gemini-tts` → `align_audiocpp.py` → `verify_handoff.mjs`）：
     - **路线 A（真人录音 / 已有配音）**：将 `voice.wav` 放入 `01_input/` 后传入 `--skip-tts`；如临场改词先回写校对 `script_final.md`。
     - **路线 B（TTS 原文合成）**：默认调用本机 **`gemini-tts`**（支持 `--voice 1` 本人复刻音色 / `--voice 2` Charon / `--voice 3` Charon温暖年轻版），按锁定 `script_final.md` 原字不改导出 `01_input/voice.wav`。
-  - **本地 CUDA 免漂移强对齐**：`scripts/align_audiocpp.py` 自动对超过 25s 的长音频先按声学静音切窗，调用本机 `Qwen3-ASR-1.7B-GGUF` 离线锚定每窗精确原稿子串，再交 `Qwen3-ForcedAligner-0.6B-GGUF`（RTX GPU 130× 实时）做 0.01s 强对齐，零长音频漂移、零英文专词错拼。
+  - **本地 CUDA 免漂移强对齐（V3 双模引擎）**：`scripts/align_audiocpp.py` 严格按 `Qwen3-ForcedAligner` 在 `audio.cpp` 下的实测编码器上限（`1500 tokens × 80ms = 120s`）自动分流：**≤ 110s 单次直通 `--task align` 零切块**；**> 110s** 先用 `audio.cpp` 原生 `qwen3_asr + qwen3_asr.forced_aligner_model_path` 单命令跑出真实声学锚点，仅在句间静音处按 ≤ 95s 做极少次切块（3 分钟音频只切 1 刀），最后由 `--task align` 做原稿专词精对齐并自动校验全片最大偏差 ≤ 0.50s，**严禁按字数比例盲切块**。
 - **6B｜可选实证素材检索与抓取（文稿锁死后按需启用，复用两大已装技能 + 10 秒防反爬切换纪律）**：
   - 整理核实数据与待采集清单至 `01_input/facts_and_visuals.md`；
   - **10 秒防反爬切换纪律**：抓取一手网页（如 `openai.com`）若遭遇 Cloudflare/人机校验或 >10 秒无响应，**严禁死等或尝试绕过**，立即切换至公开权威科技/财经信源（如 TechCrunch、Reuters、CNBC、SEC 公告页、官方博客镜像）完成截图。

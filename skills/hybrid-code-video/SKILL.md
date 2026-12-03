@@ -1,7 +1,7 @@
----
+﻿---
 name: hybrid-code-video
 description: 多要素连续讲解动画总控技能（HTML/CSS + SVG可动机构 + Three.js局部真3D + Canvas粒子 + 物理时间轴）。以已定稿的「文稿+配音」或「粗剪口播视频+文稿」为唯一起点，采用「一总控 + 首批先行 + 多分段并行子Agent + SHA-256段落哈希账本」架构，融合反卡片器物词典、四问因果节拍表、连续空间反算运镜、五层病根自诊与双硬门禁（stillness + 广播级QA）产出可编辑代码成片与双4K封面。当用户已备好文稿与配音（或粗剪口播片），要求制作高质量代码动画、动态B-roll讲解视频或去PPT化知识视频时调用。
-version: 1.1.0
+version: 1.1.1
 license: MIT
 ---
 
@@ -42,7 +42,7 @@ license: MIT
 ### Step 1：定输入、锁词级时基与建账
 - 核对输入文件与模式（`pure` 纯动画讲解 / `pip` 真人口播圆环画中画），初始化账本：`node <skill>/scripts/ledger.mjs init <project> --mode <pure|pip>`。
 - 提取真实音频时长与 **0.01s 词级时间戳**（`01_input/words.json`），必须用定稿原文校对修正英文与专有名词识别错拆（如 `Antigravity`、`Three.js`、`Paid Pro`）；没有真实词点依据时，严禁凭字数瞎猜毫秒卡点。
-- 生成单行动态规划字幕轨（每行 ≤ 20 字，句末去标点，专有名词原子保护；`pip` 模式自动读取人物圆环安全边界）。
+- 生成单行动态规划字幕轨（每行 ≤ 20 字，句末去标点，专有名词原子保护；`pip` 模式自动读取人物圆环安全边界），**并在各分段 `index.html` 中直接调用 `hybrid-stage.js` 的 `loadSubtitlesFromWordsUrl('./words.json')` 消费词轴作为唯一真相源，严禁手抄硬编码字幕时间数组**。
 
 ### Step 2A：双源对标选型与形式基因拍板（轻决策，已指定参考/同系列续作时跳过）
 - 阅读 [05_双源对标选型与基因拆解.md](references/05_双源对标选型与基因拆解.md)。

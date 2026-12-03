@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "hybrid-video-maker",
   "owner": {
     "name": "gl6963",
@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "End-to-end decoupled Agent Skills suite for factual spoken-word scriptwriting, word-level forced alignment, and multi-layer deterministic code-driven explainer video production.",
-    "version": "1.1.0"
+    "version": "1.1.1"
   },
   "plugins": [
     {
       "name": "hybrid-video-maker",
       "source": "./",
       "description": "Upstream crisp-script-vo + downstream hybrid-code-video skills with self-contained deterministic rendering, anti-PPT stillness gating, two-pass loudness mixing, and exact-frame master assembly.",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "strict": false,
       "skills": [
         "./skills/crisp-script-vo",
