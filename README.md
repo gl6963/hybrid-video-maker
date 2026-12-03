@@ -1,8 +1,8 @@
-# Hybrid Video Maker
+﻿# Hybrid Video Maker
 
 [![Agent Skills](https://img.shields.io/badge/Agent_Skills-Standard-blue)](https://agentskills.io)
 [![Skills](https://img.shields.io/badge/Skills-2_Decoupled_Modules-brightgreen)](#repository-structure)
-[![Version](https://img.shields.io/badge/version-1.1.0-informational)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.2-informational)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 一套解耦的上下游 **Agent Skills** 生产套件，覆盖从**「选题调研 → 去 AI 味干货口播定稿 → 0.01s 词级强制对齐」**到**「多要素代码动画（HTML/CSS + SVG 可动机构 + Three.js 局部真 3D + Canvas 粒子）→ 双硬门禁质检 → 精确帧数总装与双 4K 封面交付」**的完整端到端视频工程流水线。

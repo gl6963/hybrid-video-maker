@@ -4,47 +4,143 @@
 
 import { seededRng } from './motion-kit.js';
 
-// 从 words.json 直接动态切分单行字幕轨（单一真相源，严禁在分段 HTML 里手抄硬编码 SUBS 导致字幕与配音脱节）
+// 从 words.json 直接动态切分单行字幕轨（单一真相源：优先按 segments 原句标点断句、防跨词/孤字断行，严禁手抄硬编码 SUBS）
 export function buildSubtitlesFromWords(wordsData, { maxChars = 20, pauseGap = 0.42 } = {}) {
   const words = Array.isArray(wordsData) ? wordsData : (wordsData?.words || []);
+  const segments = Array.isArray(wordsData) ? [] : (wordsData?.segments || []);
   if (!words.length) return [];
-  const cues = [];
-  let cur = [];
-  let curLen = 0;
 
-  const weightOf = (w) => (/^[\u4e00-\u9fff]+$/.test(w) ? w.length : Math.max(1.5, w.length * 0.65));
-  const flush = () => {
-    if (!cur.length) return;
+  const norm = (s) => String(s || '').replace(/[^\w\u4e00-\u9fff]+/g, '').toLowerCase();
+  const weightOf = (s) => {
+    const cjk = (String(s).match(/[\u4e00-\u9fff]/g) || []).length;
+    const asc = (String(s).match(/[A-Za-z0-9]+(?:\.[0-9]+)?/g) || []).reduce((acc, t) => acc + Math.max(1.5, t.length * 0.6), 0);
+    return cjk + asc;
+  };
+  const joinTokens = (toks) => {
     let text = '';
-    for (let i = 0; i < cur.length; i++) {
-      const w = String(cur[i].word || '').trim();
+    for (let i = 0; i < toks.length; i++) {
+      const w = String(toks[i].word || '').trim();
       if (!w) continue;
-      const prev = i > 0 ? String(cur[i - 1].word || '').trim() : '';
+      const prev = i > 0 ? String(toks[i - 1].word || '').trim() : '';
       const needSpace = prev && /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(w);
       text += (needSpace ? ' ' : '') + w;
     }
-    text = text.replace(/[，。！？；：、,.!?;:]+$/g, '').trim();
-    if (text) {
-      cues.push({
-        start: Number(cur[0].start),
-        end: Math.max(Number(cur[0].start) + 0.25, Number(cur[cur.length - 1].end)),
-        text,
-      });
-    }
-    cur = [];
-    curLen = 0;
+    return text.replace(/[，。！？；：、,.!?;:]+$/g, '').trim();
   };
 
-  for (const w of words) {
-    const token = String(w.word || '').trim();
-    if (!token) continue;
-    const gap = cur.length ? Number(w.start) - Number(cur[cur.length - 1].end) : 0;
-    const wt = weightOf(token);
-    if (cur.length && (curLen + wt > maxChars || gap >= pauseGap)) flush();
-    cur.push(w);
-    curLen += wt;
+  // Split an oversized token slice (> maxChars, no punctuation) at natural balanced boundaries (never 1-2 char orphans)
+  const splitLongTokens = (toks, fallbackText = '') => {
+    const totalW = toks.reduce((a, t) => a + weightOf(t.word), 0);
+    if (totalW <= maxChars || toks.length <= 2) {
+      const text = fallbackText ? fallbackText.replace(/[，。！？；：、,.!?;:]+$/g, '').trim() : joinTokens(toks);
+      return [{ start: Number(toks[0].start), end: Math.max(Number(toks[0].start) + 0.25, Number(toks[toks.length - 1].end)), text }];
+    }
+    const numParts = Math.ceil(totalW / maxChars);
+    const targetW = totalW / numParts;
+    const BREAK_AFTER = new Set(['的', '了', '在', '把', '向', '和', '与', '到', '让', '被', '给', '就', '却', '但', '而', '从', '对', '用', '为']);
+    const out = [];
+    let startIdx = 0;
+    for (let p = 0; p < numParts - 1; p++) {
+      let bestIdx = -1;
+      let bestScore = -1e9;
+      let acc = 0;
+      const minLeft = Math.max(4, targetW * 0.55);
+      const maxLeft = Math.min(maxChars, targetW * 1.25);
+      for (let i = startIdx; i < toks.length - 2; i++) {
+        acc += weightOf(toks[i].word);
+        if (acc < minLeft) continue;
+        if (acc > maxLeft) break;
+        const gap = Math.max(0, Number(toks[i + 1].start) - Number(toks[i].end));
+        const distPenalty = Math.abs(acc - targetW) * 0.35;
+        const wordBonus = BREAK_AFTER.has(String(toks[i].word).slice(-1)) ? 1.8 : 0;
+        const asciiBoundary = (/[A-Za-z0-9]$/.test(toks[i].word) !== /^[A-Za-z0-9]/.test(toks[i + 1].word)) ? 1.2 : 0;
+        const score = gap * 12 + wordBonus + asciiBoundary - distPenalty;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i + 1;
+        }
+      }
+      if (bestIdx <= startIdx) {
+        acc = 0;
+        bestIdx = startIdx + 1;
+        while (bestIdx < toks.length - 2 && acc + weightOf(toks[bestIdx].word) <= targetW) {
+          acc += weightOf(toks[bestIdx].word);
+          bestIdx++;
+        }
+      }
+      const slice = toks.slice(startIdx, bestIdx);
+      out.push({ start: Number(slice[0].start), end: Math.max(Number(slice[0].start) + 0.25, Number(slice[slice.length - 1].end)), text: joinTokens(slice) });
+      startIdx = bestIdx;
+    }
+    const tail = toks.slice(startIdx);
+    if (tail.length) {
+      out.push({ start: Number(tail[0].start), end: Math.max(Number(tail[0].start) + 0.25, Number(tail[tail.length - 1].end)), text: joinTokens(tail) });
+    }
+    return out;
+  };
+
+  const cues = [];
+
+  if (segments.length > 0) {
+    // Punctuation-aware path: split each original sentence on natural punctuation, merge short adjacent clauses <= maxChars, map to exact word timestamps
+    let pos = 0;
+    const n = words.length;
+    for (const seg of segments) {
+      const rawClauses = String(seg.text || '')
+        .split(/[，。！？；：、,!?;]+/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const mapped = [];
+      for (const cl of rawClauses) {
+        const target = norm(cl);
+        if (!target) continue;
+        const slice = [];
+        let consumed = '';
+        while (pos < n && consumed.length < target.length) {
+          slice.push(words[pos]);
+          consumed += norm(words[pos].word);
+          pos++;
+        }
+        if (slice.length) mapped.push({ text: cl, toks: slice, weight: weightOf(cl) });
+      }
+      // Merge short adjacent clauses inside the same sentence if combined weight <= maxChars and pause < pauseGap
+      const merged = [];
+      for (const item of mapped) {
+        const prev = merged[merged.length - 1];
+        const gap = prev ? Number(item.toks[0].start) - Number(prev.toks[prev.toks.length - 1].end) : 999;
+        if (prev && prev.weight + item.weight + 1 <= maxChars && gap < pauseGap) {
+          prev.text = `${prev.text} ${item.text}`;
+          prev.toks = prev.toks.concat(item.toks);
+          prev.weight += item.weight + 1;
+        } else {
+          merged.push({ ...item });
+        }
+      }
+      for (const m of merged) {
+        if (m.weight <= maxChars) {
+          cues.push({
+            start: Number(m.toks[0].start),
+            end: Math.max(Number(m.toks[0].start) + 0.25, Number(m.toks[m.toks.length - 1].end)),
+            text: m.text.replace(/[，。！？；：、,.!?;:]+$/g, '').trim(),
+          });
+        } else {
+          cues.push(...splitLongTokens(m.toks));
+        }
+      }
+    }
+  } else {
+    // Fallback when only words[] is provided: split on pauses first, then balanced splitLongTokens
+    let group = [];
+    for (const w of words) {
+      const gap = group.length ? Number(w.start) - Number(group[group.length - 1].end) : 0;
+      if (group.length && gap >= pauseGap) {
+        cues.push(...splitLongTokens(group));
+        group = [];
+      }
+      group.push(w);
+    }
+    if (group.length) cues.push(...splitLongTokens(group));
   }
-  flush();
 
   for (let i = 0; i < cues.length - 1; i++) {
     if (cues[i].end > cues[i + 1].start) {

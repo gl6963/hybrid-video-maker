@@ -2,6 +2,12 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [1.1.2] - 2026-12-03
+
+### Improved
+- **Punctuation-Aware Natural Subtitle Line Breaking (`hybrid-stage.js` + `assemble.mjs`)**:
+  - Upgraded both `buildSubtitlesFromWords()` and `generateSrtFromWords()` to split captions along original `segments` punctuation boundaries first, merge short adjacent clauses within `maxChars` (`<= 20`) when below `pauseGap`, and apply balanced natural-boundary splitting for oversized clauses — eliminating mid-word breaks (e.g., splitting multi-character terms) and 1–2 character orphan lines while preserving exact acoustic word timestamps.
+
 ## [1.1.1] - 2026-12-03
 
 ### Fixed
