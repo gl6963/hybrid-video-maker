@@ -1,7 +1,7 @@
 ﻿---
 name: hybrid-code-video
 description: 多要素连续讲解动画总控技能（HTML/CSS + SVG可动机构 + Three.js局部真3D + Canvas粒子 + 物理时间轴）。以已定稿的「文稿+配音」或「粗剪口播视频+文稿」为唯一起点，采用「一总控 + 首批先行 + 多分段并行子Agent + SHA-256段落哈希账本」架构，融合反卡片器物词典、四问因果节拍表、连续空间反算运镜、五层病根自诊与双硬门禁（stillness + 广播级QA）产出可编辑代码成片与双4K封面。当用户已备好文稿与配音（或粗剪口播片），要求制作高质量代码动画、动态B-roll讲解视频或去PPT化知识视频时调用。
-version: 1.1.2
+version: 1.2.0
 license: MIT
 ---
 
@@ -44,14 +44,14 @@ license: MIT
 - 提取真实音频时长与 **0.01s 词级时间戳**（`01_input/words.json`），必须用定稿原文校对修正英文与专有名词识别错拆（如 `Antigravity`、`Three.js`、`Paid Pro`）；没有真实词点依据时，严禁凭字数瞎猜毫秒卡点。
 - 生成单行动态规划字幕轨（每行 ≤ 20 字，句末去标点，专有名词原子保护；`pip` 模式自动读取人物圆环安全边界），**并在各分段 `index.html` 中直接调用 `hybrid-stage.js` 的 `loadSubtitlesFromWordsUrl('./words.json')` 消费词轴作为唯一真相源，严禁手抄硬编码字幕时间数组**。
 
-### Step 2A：双源对标选型与形式基因拍板（轻决策，已指定参考/同系列续作时跳过）
-- 阅读 [05_双源对标选型与基因拆解.md](references/05_双源对标选型与基因拆解.md)。
-- **先读文案再选对标**：从 `01_input/script_final.md` 抽出本期 3 个内容指纹（题材气质、核心信息形态、情绪温度），严禁脱离文案盲选画风。
-- **双源检索**：
-  1. 先跑 `node <skill>/scripts/list_local_refs.mjs --workspace <workspace>` 检索本地 `vault/references/` 与历史过审样片 `DESIGN.md`；
-  2. 再跑 `node <skill>/scripts/snap_galleries.mjs --out <project>/qa/galleries --timeout 15000` 一键 15 秒硬超时快拍在线活样片画廊并拼出 `galleries_board.png`，用 `read_file` 亲眼读图筛选（避免 `browser` 子 Agent 在多视频站卡死；禁凭空编造网页内容）。
-- **端出《3 选 1 对标提案卡》供人工 30 秒拍板**（严禁只甩网址）：每套写清来源、配本期文案的理由、借哪 3 个形式基因、改什么配色/去什么元素；支持用户指定**双源混搭**（如“A 的镜头结构 + B 的蓝白配色”）。
-- 拍板后立即写入账本：`node <skill>/scripts/ledger.mjs set-ref <project> --source <local|web|hybrid> --ref "<ID或URL>" --genes "<基因1;基因2;基因3>" --note "<用户拍板原话>"`。
+### Step 2A：开源总库选型 + 选中原片物理拆解（轻决策，已指定参考/同系列续作时跳过）
+- 阅读 [05_开源总库选型与原片拆解.md](references/05_开源总库选型与原片拆解.md)。
+- **全量索引 + 5 维三赛道匹配（不再扫描本地旧库或盲截画廊首屏）**：
+  1. 运行 `node <skill>/scripts/match_styles.mjs --script <project>/01_input/script_final.md --out <project>/qa/style_candidates`（首次缺失本地索引时自动调用 `sync_catalog.mjs` 免登录拉取 `lemo-opuscar` 99 + `mg-styles-15` 15 + `awesome-opus5-5` 703 共 **817+ 风格全量库**），按 5 维内容画像从「精准契合 / 跨界惊喜 / 轻量高效」3 条赛道各召回 3 个候选并自动拉图拼出 `candidates_board.png`；
+  2. 总控用 `read_file` 亲眼读完 `candidates_board.png` 与 `candidates_brief.md`，筛出气质拉开的 **《3 选 1 对标提案卡》** 交用户 30 秒拍板（支持单选或双风格混搭）。
+- **拍板后立刻下原片拆解 + 写入账本**：
+  1. 运行 `node <skill>/scripts/fetch_ref_video.mjs --ids "<选定ID>" --out <project>/02_design/ref_analysis`，仅下载拍板选中的参考原片 `.mp4` 与 `STYLE.md`/`prompt`，并自动调用 `runtime/inspect.mjs` 产出 **24 格接触表 `ref-sheet.png` + 切镜节拍 `ref-grid.json` + 运动热力图 `ref-heat.png`**；
+  2. 总控用 `read_file` 亲眼读懂原片构图、转场机理与运动预算后，写入账本：`node <skill>/scripts/ledger.mjs set-ref <project> --source <catalog|hybrid> --ref "<ID>" --genes "<基因1;基因2;基因3>" --note "<用户拍板原话>"`。
 
 ### Step 2B：定视觉基线（`DESIGN.md`）+ 真可动部件试动（🛑 人工审阅点 ①）
 - 阅读 [01_器物隐喻与反卡片词典.md](references/01_器物隐喻与反卡片词典.md) 与 [03_六层混合舞台与版式秩序.md](references/03_六层混合舞台与版式秩序.md)。
@@ -88,7 +88,6 @@ license: MIT
   - 用户提出局部修改意见 → 只修改对应 `seg_XX` 并重跑该段与接缝检查，**不重渲无关段落**；
   - 凡未由人工实际 1× 观看或审听确认的感知项，如实标注“待人工 1× 审看/审听验证”，绝不伪造已通过。
 - 锁画后，复用片中最具奇观感的真实器物主体（带 `runtime/cover.mjs --guides` 安全区越界检查），代码直出**横版 4K（3840×2160，核心锁在中央 4:3）**与**竖版 4K（2160×2880）**双封面，连同成片 MP4、字幕 `.srt` 与可复现源码工程一并交付。
-- **可选沉淀**：若本期通过 Step 2A 选用的在线新对标成片表现优秀，询问用户是否将脱敏后的风格基因写入本地 `vault/references/reference_sets.json`，反哺后续项目复用。
 
 ---
 
@@ -96,11 +95,12 @@ license: MIT
 
 ```powershell
 # S_HYB = 本技能目录/scripts（所有渲染、质检、静止度、封面工具已全部内置于 $S_HYB/runtime/）
-# 1. 本地参考扫描、15s 在线画廊快拍、段落哈希账本与前置剧本门禁
-node "$S_HYB/list_local_refs.mjs" --workspace "<workspace_root>"
-node "$S_HYB/snap_galleries.mjs" --out "<project>/qa/galleries" --timeout 15000
+# 1. 817+ 开源总库同步、5维三赛道选品、选中原片下载与物理拆解、段落哈希账本与前置剧本门禁
+node "$S_HYB/sync_catalog.mjs"
+node "$S_HYB/match_styles.mjs" --script <project>/01_input/script_final.md --out <project>/qa/style_candidates
+node "$S_HYB/fetch_ref_video.mjs" --ids "<选定风格ID>" --out <project>/02_design/ref_analysis
 node "$S_HYB/ledger.mjs" init <project> --mode pure
-node "$S_HYB/ledger.mjs" set-ref <project> --source <local|web|hybrid> --ref "<ID或URL>" --genes "<基因1;基因2;基因3>" --note "<拍板说明>"
+node "$S_HYB/ledger.mjs" set-ref <project> --source <catalog|hybrid> --ref "<ID>" --genes "<基因1;基因2;基因3>" --note "<拍板说明>"
 node "$S_HYB/ledger.mjs" sync <project>
 node "$S_HYB/ledger.mjs" approve <project> --target <design|storyboard|seg_01|picture-lock|final> --note "<用户原话>"
 node "$S_HYB/ledger.mjs" check-gate <project> --gate <batch-1|batch-parallel|picture-lock|final>
@@ -127,7 +127,7 @@ node "$S_HYB/runtime/cover.mjs" <project>/cover.html --out <project>/out --name 
 
 | 当前阶段 | 必读知识库 / 模板 | 解决什么问题 |
 | :--- | :--- | :--- |
-| Step 2A 双源对标选型 | [05_双源对标选型与基因拆解.md](references/05_双源对标选型与基因拆解.md) · `scripts/list_local_refs.mjs` | 读文案抽内容指纹、检索本地库 + 逛在线活画廊、出 3 选 1 提案卡并绑定形式基因 |
+| Step 2A 开源总库选品拆片 | [05_开源总库选型与原片拆解.md](references/05_开源总库选型与原片拆解.md) · `sync_catalog.mjs` · `match_styles.mjs` · `fetch_ref_video.mjs` | 同步三大开源仓库 817+ 风格、5 维三赛道召回看真图、按需下载拍板原片 MP4 做物理拆解 |
 | Step 2B 定画风与器物选型 | [01_器物隐喻与反卡片词典.md](references/01_器物隐喻与反卡片词典.md) · [DESIGN.template.md](assets/templates/DESIGN.template.md) | 杜绝满屏矩形卡片，把抽象概念变成有 3–5 级细节的机械/3D/粒子器物 |
 | Step 3 写空间剧本与拆段 | [02_连续空间与镜头工程学.md](references/02_连续空间与镜头工程学.md) · [storyboard.template.md](assets/templates/storyboard.template.md) | 先写看点、四问因果节拍表、交叠排时、反算跟拍、2.5D 图层爆炸与接棒契约 |
 | Step 4–5 四层混合舞台编码 | [03_六层混合舞台与版式秩序.md](references/03_六层混合舞台与版式秩序.md) · [segment_task.template.md](assets/templates/segment_task.template.md) | 让 HTML + SVG + Three.js + Canvas 在 `render(t)` 里 100% 确定性同屏协作 |

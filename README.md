@@ -2,7 +2,7 @@
 
 [![Agent Skills](https://img.shields.io/badge/Agent_Skills-Standard-blue)](https://agentskills.io)
 [![Skills](https://img.shields.io/badge/Skills-2_Decoupled_Modules-brightgreen)](#repository-structure)
-[![Version](https://img.shields.io/badge/version-1.1.2-informational)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-informational)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 一套解耦的上下游 **Agent Skills** 生产套件，覆盖从**「选题调研 → 去 AI 味干货口播定稿 → 0.01s 词级强制对齐」**到**「多要素代码动画（HTML/CSS + SVG 可动机构 + Three.js 局部真 3D + Canvas 粒子）→ 双硬门禁质检 → 精确帧数总装与双 4K 封面交付」**的完整端到端视频工程流水线。
@@ -41,7 +41,7 @@ flowchart LR
 | 技能 | 角色 | 核心能力与工程亮点 |
 | :--- | :--- | :--- |
 | **[`crisp-script-vo`](./skills/crisp-script-vo/SKILL.md)** | 上游内容与时基封装总控 | 事实核验先于成稿、零分镜标签纯净提词稿、零依赖 `lint_script.mjs`（检 AI 腔 / 报幕垫话 / 未翻译黑话 `JARGON_UNEXPLAINED` / 听觉气口）、离线 `Qwen3-ASR + Qwen3-ForcedAligner` 0.01s 零漂移词级强对齐、`verify_handoff.mjs` 交接门禁 |
-| **[`hybrid-code-video`](./skills/hybrid-code-video/SKILL.md)** | 下游代码动画与总装总控 | SHA-256 段落哈希账本（局部修改仅重验受影响段落）、15s 硬超时画廊快拍 `snap_galleries.mjs`、首批先行 + 多分段并行隔离架构、反卡片器物词典 + 四问因果节拍表、内置自包含 `scripts/runtime/`（确定性渲染 / 静止度门禁 / 9 项广播级 QA / 双 4K 封面）、两遍 `-14.0 LUFS` 机械拟音终混 `mech-sfx.py`、精确帧数无漂移总装 `assemble.mjs` |
+| **[`hybrid-code-video`](./skills/hybrid-code-video/SKILL.md)** | 下游代码动画与总装总控 | SHA-256 段落哈希账本（局部修改仅重验受影响段落）、**817+ 开源总库同步 `sync_catalog.mjs` + 5 维三赛道匹配看真图 `match_styles.mjs` + 选中原片下载与物理拆解 `fetch_ref_video.mjs`**、首批先行 + 多分段并行隔离架构、反卡片器物词典 + 四问因果节拍表、内置自包含 `scripts/runtime/`（确定性渲染 / 静止度门禁 / 9 项广播级 QA / 双 4K 封面）、两遍 `-14.0 LUFS` 机械拟音终混 `mech-sfx.py`、精确帧数无漂移总装 `assemble.mjs` |
 
 ---
 
@@ -65,10 +65,11 @@ hybrid-video-maker/
 │       │   └── templates/             # DESIGN / storyboard / segment_task 模板
 │       ├── references/                # 反卡片词典 / 连续空间运镜 / 六层舞台 / 五层自诊 / 双源对标
 │       └── scripts/
+│           ├── sync_catalog.mjs       # 免登录同步三大开源仓库 817+ 风格总库
+│           ├── match_styles.mjs       # 5 维画像 + 三赛道全量召回与真图拼板
+│           ├── fetch_ref_video.mjs    # 按需下载选中原片 MP4 + sheet/grid/heat 物理拆解
 │           ├── ledger.mjs             # SHA-256 段落哈希账本与分批门禁
 │           ├── audit-storyboard.mjs   # 四问剧本前置门禁
-│           ├── list_local_refs.mjs    # 本地参考库扫描
-│           ├── snap_galleries.mjs     # 15s 硬超时在线画廊快拍拼板
 │           ├── assemble.mjs           # 精确帧数总装 + 接缝图 + 两遍响度 + Master SRT + QA
 │           └── runtime/               # 完全自包含运行时（render / inspect / stillness / cover / audio / lib）
 ├── .env.example                       # 可选本机工具路径环境变量模板
@@ -155,10 +156,11 @@ python skills/crisp-script-vo/scripts/prep_evidence.py sheet --dir <project>/01_
 ### 下游 `hybrid-code-video`
 
 ```powershell
-# 1. 建账、扫描本地参考与 15s 硬超时抓取在线画廊拼板
+# 1. 建账、817+ 开源总库选品看真图与选中原片物理拆解
 node skills/hybrid-code-video/scripts/ledger.mjs init <project> --mode pure
-node skills/hybrid-code-video/scripts/list_local_refs.mjs --workspace <workspace>
-node skills/hybrid-code-video/scripts/snap_galleries.mjs --out <project>/qa/galleries --timeout 15000
+node skills/hybrid-code-video/scripts/sync_catalog.mjs
+node skills/hybrid-code-video/scripts/match_styles.mjs --script <project>/01_input/script_final.md --out <project>/qa/style_candidates
+node skills/hybrid-code-video/scripts/fetch_ref_video.mjs --ids "lemo:caption-news" --out <project>/02_design/ref_analysis
 
 # 2. 前置四问剧本门禁
 node skills/hybrid-code-video/scripts/audit-storyboard.mjs --storyboard <project>/02_design/storyboard.md --words <project>/01_input/words.json

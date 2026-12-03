@@ -2,6 +2,18 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [1.2.0] - 2026-12-03
+
+### Added
+- **Unified 817+ Open-Source Style Catalog & Reference Deconstruction Pipeline (Step 2A Overhaul)**:
+  - `skills/hybrid-code-video/scripts/sync_catalog.mjs`: Zero-login, zero-cookie aggregator syncing **817** open-source code-video styles (`lemomo-ai/lemo-opuscar` 99 + `vincentwei1021/mg-styles-15` 15 + `yihui-dev/awesome-opus5-5-videos` 703) with full prompts/specs, `poster_url`, and direct `.mp4` `video_url` into local `~/.cache/hybrid-code-video/style_catalog.json` in ~2 seconds.
+  - `skills/hybrid-code-video/scripts/match_styles.mjs`: 5-dimensional script profiler (`density`, `narrative`, `mood`, `evidence`, `render_tier`) scoring all 817 styles across **3 deliberately differentiated tracks** (`A: exact-fit`, `B: editorial-twist`, `C: lightweight-code`) and stitching only the 9 shortlisted high-res posters into a labeled `candidates_board.png`.
+  - `skills/hybrid-code-video/scripts/fetch_ref_video.mjs`: On-demand downloader for user-approved reference `.mp4` + full `STYLE.md`/`prompt`, automatically running bundled `runtime/inspect.mjs` (`sheet` 24-cell contact sheet, `grid --strips` cut/transition cadence, `heat` motion-area heatmap) to emit measured design specs (`deconstruct_summary.md`).
+  - `skills/hybrid-code-video/references/05_开源总库选型与原片拆解.md`: New Step 2A specification.
+
+### Removed
+- Retired legacy `list_local_refs.mjs`, `snap_galleries.mjs`, and `05_双源对标选型与基因拆解.md` (fully superseded by the unified open-source catalog + on-demand video deconstruction workflow).
+
 ## [1.1.2] - 2026-12-03
 
 ### Improved
