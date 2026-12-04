@@ -7,7 +7,13 @@ import fs from 'node:fs';
 function parseArgs(argv) {
   const f = {};
   for (let i = 2; i < argv.length; i++) {
-    if (argv[i].startsWith('--') && argv[i + 1]) { f[argv[i].slice(2)] = argv[i + 1]; i++; }
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const k = a.slice(2);
+      const nxt = argv[i + 1];
+      if (nxt && !nxt.startsWith('--')) { f[k] = nxt; i++; }
+      else f[k] = true;
+    }
   }
   return f;
 }
@@ -141,9 +147,17 @@ if (warnings.length) {
 }
 
 if (errors.length) {
-  console.error(`❌ 剧本硬门禁未通过 (${errors.length} 项违规):\n  - ` + errors.join('\n  - '));
+  console.error(`❌ 剧本硬门禁 FAIL (${errors.length} 项违规):\n  - ` + errors.join('\n  - '));
   process.exit(2);
 }
 
-console.log(`✅ 剧本硬门禁 PASS：共核验 ${segMatches.length} 个大段、${totalBeats} 个节拍、${motifCounts.size} 种器物母题（均 ≤2 次）` +
-  (normCorpus ? `、${verifiedAnchors} 个词级锚点 100% 命中真实时基。` : '（未传入 --words，跳过语料匹配）。'));
+if (!normCorpus) {
+  if (flags['require-alignment']) {
+    console.error('❌ 剧本硬门禁 FAIL：启用了 --require-alignment 但未传入有效的 --words 或 --script，拒绝跳过词级锚点核验。');
+    process.exit(2);
+  }
+  console.log(`⚠️ 剧本硬门禁 PASS_WITHOUT_ALIGNMENT：共核验 ${segMatches.length} 个大段、${totalBeats} 个节拍、${motifCounts.size} 种器物母题（均 ≤2 次），但未传入 --words/--script，已跳过词级锚点核验（投产前请补传 --words 复检）。`);
+  process.exit(0);
+}
+
+console.log(`✅ 剧本硬门禁 PASS：共核验 ${segMatches.length} 个大段、${totalBeats} 个节拍、${motifCounts.size} 种器物母题（均 ≤2 次）、${verifiedAnchors} 个词级锚点 100% 命中真实时基。`);

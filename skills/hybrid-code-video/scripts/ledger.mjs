@@ -14,6 +14,37 @@ const sha256File = (p) => {
   return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
 };
 
+// Recursively hash all source/asset files inside a directory in deterministic sorted order.
+// Used for <project>/shared/ and segments/seg_XX/ (excluding rendered outputs/qa caches).
+const sha256Dir = (dirPath, { excludeNames = new Set(['qa', 'out', 'node_modules', '.git', '__pycache__']), excludeExts = new Set(['.mp4', '.mov', '.mkv', '.webm', '.wav', '.mp3', '.m4a', '.log']) } = {}) => {
+  if (!fs.existsSync(dirPath)) return null;
+  const relFiles = [];
+  const walk = (cur, relPrefix = '') => {
+    const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (excludeNames.has(ent.name)) continue;
+      const full = path.join(cur, ent.name);
+      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        walk(full, rel);
+      } else if (ent.isFile()) {
+        const ext = path.extname(ent.name).toLowerCase();
+        if (excludeExts.has(ext)) continue;
+        relFiles.push({ rel, full });
+      }
+    }
+  };
+  walk(dirPath);
+  if (!relFiles.length) return null;
+  const h = crypto.createHash('sha256');
+  for (const f of relFiles) {
+    h.update(f.rel + '\0', 'utf8');
+    h.update(fs.readFileSync(f.full));
+    h.update('\0', 'utf8');
+  }
+  return h.digest('hex').slice(0, 16);
+};
+
 function parseArgs(argv) {
   const pos = [];
   const flags = {};
@@ -80,9 +111,10 @@ function syncProject(proj, state) {
   const designHash = sha256File(designFile);
   const wordsHash = sha256File(wordsFile);
   const mediaHash = sha256File(voiceWav) || sha256File(roughMp4);
+  const sharedHash = sha256Dir(path.join(proj, 'shared'));
   const sb = parseStoryboardSegments(sbFile);
 
-  state.hashes = { designHash, wordsHash, mediaHash, storyboardFullHash: sb.fullHash, storyboardHeaderHash: sb.headerHash };
+  state.hashes = { designHash, wordsHash, mediaHash, sharedHash, storyboardFullHash: sb.fullHash, storyboardHeaderHash: sb.headerHash };
   state.segments = state.segments || {};
 
   // Check global approvals validity
@@ -100,13 +132,28 @@ function syncProject(proj, state) {
 
   for (const [segId, info] of Object.entries(sb.segments)) {
     const segDir = path.join(proj, 'segments', segId);
-    const codeHash = sha256File(path.join(segDir, 'index.html'));
+    const entryHash = sha256File(path.join(segDir, 'index.html'));
+    const codeHash = sha256Dir(segDir) || entryHash;
     const videoHash = sha256File(path.join(segDir, 'out.mp4'));
-    const effectiveInputHash = sha256Text(`${designHash || 'none'}|${mediaHash || 'none'}|${info.sectionHash}`);
+    // Full render-input dependency hash: design + audio + words.json + shared/ + storyboard section + segment source code!
+    const effectiveInputHash = sha256Text(
+      `${designHash || 'none'}|${mediaHash || 'none'}|${wordsHash || 'none'}|${sharedHash || 'none'}|${info.sectionHash}|${codeHash || 'none'}`
+    );
 
     const prev = state.segments[segId] || {};
-    const qaValid = prev.qa && prev.qa.boundInputHash === effectiveInputHash && prev.qa.boundVideoHash === videoHash && Boolean(videoHash);
-    const appValid = prev.approval && prev.approval.boundInputHash === effectiveInputHash && prev.approval.boundVideoHash === videoHash && Boolean(videoHash);
+    const qaValid = Boolean(
+      prev.qa &&
+      prev.qa.boundInputHash === effectiveInputHash &&
+      prev.qa.boundVideoHash === videoHash &&
+      (!prev.qa.boundEntryHash || prev.qa.boundEntryHash === entryHash) &&
+      videoHash
+    );
+    const appValid = Boolean(
+      prev.approval &&
+      prev.approval.boundInputHash === effectiveInputHash &&
+      prev.approval.boundVideoHash === videoHash &&
+      videoHash
+    );
 
     let status = 'pending';
     if (codeHash && !videoHash) status = 'coding';
@@ -120,10 +167,11 @@ function syncProject(proj, state) {
       risk: info.risk,
       sectionHash: info.sectionHash,
       effectiveInputHash,
+      entryHash,
       codeHash,
       videoHash,
-      qaCurrent: Boolean(qaValid),
-      approvalCurrent: Boolean(appValid),
+      qaCurrent: qaValid,
+      approvalCurrent: appValid,
       status,
     };
   }
@@ -142,7 +190,7 @@ if (cmd === 'init') {
     fs.mkdirSync(path.join(proj, d), { recursive: true });
   }
   const initData = {
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     mode: flags.mode || 'pure',
     createdAt: new Date().toISOString(),
     refSelection: null,
@@ -189,7 +237,7 @@ if (cmd === 'sync' || cmd === 'status') {
   console.log(`DESIGN.md     : ${state.hashes.designHash || '缺失'}  [确认: ${state.approvals?.design && !state.approvals.design.stale ? '有效' : '待确认/已过期'}]`);
   const dirtySecs = state.approvals?.storyboard?.dirtySections || [];
   console.log(`Storyboard.md : ${state.hashes.storyboardFullHash || '缺失'}  [确认: ${state.approvals?.storyboard && !state.approvals.storyboard.stale ? '全部有效' : (dirtySecs.length ? `局部待重审(${dirtySecs.join(',')})` : '待确认')}]`);
-  console.log(`输入音视频时基 : ${state.hashes.mediaHash || '缺失'}  | 词级时间戳: ${state.hashes.wordsHash || '缺失'}`);
+  console.log(`输入音视频时基 : ${state.hashes.mediaHash || '缺失'}  | 词级时间戳: ${state.hashes.wordsHash || '缺失'}  | 共享组件(shared): ${state.hashes.sharedHash || '无'}`);
   const segIds = Object.keys(state.segments).sort();
   if (!segIds.length) console.log('分段列表      : 尚未在 storyboard.md 中声明 ## seg_XX');
   for (const id of segIds) {
@@ -210,30 +258,115 @@ if (cmd === 'record-qa') {
     console.error(`[ledger] 分段 ${segId} 缺少 segments/${segId}/out.mp4，无法登记 QA`);
     process.exit(1);
   }
-  let stillnessPass = flags.stillness === 'pass';
-  let stillnessSummary = null;
-  if (flags.stillness && flags.stillness.endsWith('.json') && fs.existsSync(flags.stillness)) {
-    const sj = JSON.parse(readUtf8(flags.stillness));
-    stillnessPass = sj.status === '通过';
-    stillnessSummary = { status: sj.status, ratio: sj.measured?.ratio, holdShare: sj.measured?.composition?.holdShare, cuts: sj.measured?.cuts?.length ?? 0 };
+
+  const allowUnverified = Boolean(flags['allow-unverified-override']);
+  const errors = [];
+
+  const readJsonReport = (flagName, val) => {
+    if (!val || typeof val !== 'string' || !val.endsWith('.json')) {
+      if (allowUnverified) return null;
+      errors.push(`--${flagName} 必须传入 runtime 脚本生成的真实 .json 报告路径（禁止直接传裸字符串 "${val || ''}" 伪造通过状态）`);
+      return null;
+    }
+    const p = path.resolve(val);
+    if (!fs.existsSync(p)) {
+      errors.push(`--${flagName} 报告文件不存在: ${p}`);
+      return null;
+    }
+    try {
+      return { path: p, data: JSON.parse(readUtf8(p)) };
+    } catch (err) {
+      errors.push(`--${flagName} JSON 解析失败 (${p}): ${err.message}`);
+      return null;
+    }
+  };
+
+  // 1. Determinism report (bound to current index.html entryHash)
+  let detPass = false;
+  let detReportMeta = null;
+  const detRep = readJsonReport('determinism', flags.determinism);
+  if (detRep) {
+    const d = detRep.data;
+    if (!d.entryHash || d.entryHash !== s.entryHash) {
+      errors.push(`determinism 报告 entryHash (${d.entryHash || '缺失'}) 与当前 ${segId}/index.html (${s.entryHash || '缺失'}) 不一致，请重跑 render.mjs --determinism`);
+    } else {
+      detPass = d.passed === true;
+      detReportMeta = { file: detRep.path, entryHash: d.entryHash, generatedAt: d.generatedAt || null };
+    }
+  } else if (allowUnverified) {
+    detPass = flags.determinism === 'pass';
   }
-  const detPass = flags.determinism === 'pass';
-  const techPass = flags.tech === 'pass';
+
+  // 2. Stillness report (bound to current out.mp4 videoHash)
+  let stillnessPass = false;
+  let stillnessSummary = null;
+  const stRep = readJsonReport('stillness', flags.stillness);
+  if (stRep) {
+    const sj = stRep.data;
+    if (!sj.videoHash || sj.videoHash !== s.videoHash) {
+      errors.push(`stillness 报告 videoHash (${sj.videoHash || '缺失'}) 与当前 ${segId}/out.mp4 (${s.videoHash}) 不一致，请重跑 stillness.mjs`);
+    } else {
+      stillnessPass = sj.status === '通过';
+      stillnessSummary = {
+        file: stRep.path,
+        videoHash: sj.videoHash,
+        status: sj.status,
+        ratio: sj.measured?.ratio,
+        holdShare: sj.measured?.composition?.holdShare,
+        cuts: sj.measured?.cuts?.length ?? 0,
+      };
+    }
+  } else if (allowUnverified) {
+    stillnessPass = flags.stillness === 'pass';
+  }
+
+  // 3. Technical QA report (bound to current out.mp4 videoHash)
+  let techPass = false;
+  let techReportMeta = null;
+  const techRep = readJsonReport('tech', flags.tech);
+  if (techRep) {
+    const tj = techRep.data;
+    if (!tj.videoHash || tj.videoHash !== s.videoHash) {
+      errors.push(`tech QA 报告 videoHash (${tj.videoHash || '缺失'}) 与当前 ${segId}/out.mp4 (${s.videoHash}) 不一致，请重跑 inspect.mjs qa`);
+    } else {
+      techPass = tj.passed === true && Number(tj.failed || 0) === 0;
+      techReportMeta = {
+        file: techRep.path,
+        videoHash: tj.videoHash,
+        passed: techPass,
+        allSpecChecked: Boolean(tj.allSpecChecked),
+        unchecked: tj.unchecked || [],
+        generatedAt: tj.generatedAt || null,
+      };
+    }
+  } else if (allowUnverified) {
+    techPass = flags.tech === 'pass';
+  }
+
+  if (errors.length) {
+    console.error(`[ledger] 拒绝登记 ${segId} QA（信任链校验失败）:\n  - ${errors.join('\n  - ')}`);
+    process.exit(1);
+  }
+
   const allPassed = detPass && stillnessPass && techPass;
 
   s.qa = {
     recordedAt: new Date().toISOString(),
     boundInputHash: s.effectiveInputHash,
+    boundEntryHash: s.entryHash,
     boundVideoHash: s.videoHash,
+    unverifiedOverride: allowUnverified,
     determinism: detPass,
+    determinismReport: detReportMeta,
     stillness: stillnessPass,
     stillnessSummary,
     tech: techPass,
+    techReport: techReportMeta,
     allPassed,
   };
   syncProject(proj, state);
   saveLedger(proj, state);
-  console.log(`[ledger] 已登记 ${segId} QA: allPassed=${allPassed} (status=${state.segments[segId].status})`);
+  console.log(`[ledger] 已登记 ${segId} QA: allPassed=${allPassed} (status=${state.segments[segId].status}${allowUnverified ? ', UNVERIFIED_OVERRIDE' : ', hash-verified'})`);
   process.exit(allPassed ? 0 : 2);
 }
 

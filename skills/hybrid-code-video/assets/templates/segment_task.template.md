@@ -22,12 +22,13 @@
   - 末帧只保留全片共享基底、精确对齐的活轴坐标与剧本明确登记移交下段的共享物件。
 
 ## 3. 实现与前置体检要求（未全过严禁回传）
-1. 基于 `shared/hybrid-stage.js` 与 `shared/motion-kit.js` 实现同轴四层 `segments/seg_XX/index.html`（纯函数 `window.render(t)`，`READY` 等待全部字体/贴图/3D 模型与 `./words.json` 就绪）。**字幕单一真相源红线**：底部单行字幕必须通过 `loadSubtitlesFromWordsUrl('./words.json')`（或 `buildSubtitlesFromWords()`）从 `segments/seg_XX/words.json` 直接生成，**严禁在 HTML 里手抄硬编码 `const SUBS = [...]` 时间数组**，避免上游重对齐后字幕与声音脱节。
+1. 基于 `shared/hybrid-stage.js`、`shared/motion-kit.js` 与本片已冻结的 `shared/props.js`（如有，直接 `import` 复用跨段核心风格部件，避免各段画风打架；全局原语可直接调用 `drawSvgPath` / `sampleSvgPath` / `pinDomToWorld` / `createCameraRig`）实现同轴四层 `segments/seg_XX/index.html`（纯函数 `window.render(t)`，`READY` 等待全部字体/贴图/3D 模型与 `./words.json` 就绪）。**字幕单一真相源红线**：底部单行字幕必须通过 `loadSubtitlesFromWordsUrl('./words.json')`（或 `buildSubtitlesFromWords()`）从 `segments/seg_XX/words.json` 直接生成，**严禁在 HTML 里手抄硬编码 `const SUBS = [...]` 时间数组**，避免上游重对齐后字幕与声音脱节。
 2. 编写 `segments/seg_XX/sfx_cues.json`，运行 `python shared/mech-sfx.py --voice segments/seg_XX/audio/voice.wav --cues segments/seg_XX/sfx_cues.json --out segments/seg_XX/audio/final.wav`（自带两遍精确 `-14.0 LUFS` 与实测打印，无需再手调响度）。
 3. 调用技能内置运行时 `<skill>/scripts/runtime/` 依次跑通，并在 `segments/seg_XX/qa/handoff_report.md` 贴出真实结果：
-   - [ ] `node <skill>/scripts/runtime/render.mjs segments/seg_XX --determinism --size 1920x1080`（6/6 帧完全一致）
+   - [ ] `node <skill>/scripts/runtime/render.mjs segments/seg_XX --determinism --size 1920x1080`（6/6 帧完全一致，自动写出含 `entryHash` 的 `segments/seg_XX/qa/determinism.json`）
    - [ ] `node <skill>/scripts/runtime/render.mjs segments/seg_XX --still ... --size 1920x1080 --out segments/seg_XX/qa --sheet`（每 2–3 秒接触表，已肉眼排查无文字溢出、无遮挡、无箭头错位、未侵入 `PIP_KEEPOUT`）
    - [ ] `node <skill>/scripts/runtime/render.mjs segments/seg_XX --out segments/seg_XX/out.mp4 --size 1920x1080 --fps 30 --workers 3 --audio segments/seg_XX/audio/final.wav --crf 16`
-   - [ ] `node <skill>/scripts/runtime/stillness.mjs --video segments/seg_XX/out.mp4 --out segments/seg_XX/qa/stillness --benchmark ep08-d07-v04`（状态为 `通过`，无未豁免长停与未登记硬切）
-   - [ ] `node <skill>/scripts/runtime/inspect.mjs qa segments/seg_XX/out.mp4 --out segments/seg_XX/qa/tech --expect-size 1920x1080 --expect-fps 30 --expect-duration <DUR> --audio required`（9/9 项技术检查全绿，退出码 `0`）
+   - [ ] `node <skill>/scripts/runtime/stillness.mjs --video segments/seg_XX/out.mp4 --out segments/seg_XX/qa/stillness --benchmark ep08-d07-v04`（状态为 `通过`，写出含 `videoHash` 的 `stillness.json`）
+   - [ ] `node <skill>/scripts/runtime/inspect.mjs qa segments/seg_XX/out.mp4 --out segments/seg_XX/qa/tech --expect-size 1920x1080 --expect-fps 30 --expect-duration <DUR> --audio required`（9/9 项技术检查全绿，退出码 `0`，写出含 `videoHash` 的 `tech-qa.json`）
+   - [ ] 回传以上 3 份真实报告路径，由总控运行 `ledger.mjs record-qa` 核验哈希并入账。
    - [ ] **去标签盲审自诊**：遮去解释小字后，器物动作本身能否演明本段 `A 致 B 变` 因果关系？未经过人工 1× 观看的观感项明示为“待总控与用户 1× 审看”。

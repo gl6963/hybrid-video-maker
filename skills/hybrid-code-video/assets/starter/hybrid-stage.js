@@ -382,6 +382,56 @@ export function createHybridStage({
     );
   }
 
+  // Headless 原语 ①：SVG 路径确定性描边生长（自动缓存总长，避免每帧重复测长）
+  const pathLenCache = new WeakMap();
+  function getCachedPathLength(el) {
+    if (!el || typeof el.getTotalLength !== 'function') return 0;
+    if (pathLenCache.has(el)) return pathLenCache.get(el);
+    const len = el.getTotalLength() || 0;
+    pathLenCache.set(el, len);
+    return len;
+  }
+
+  function drawSvgPath(el, progress, { reverse = false } = {}) {
+    if (!el) return 0;
+    const len = getCachedPathLength(el);
+    if (!(len > 0)) return 0;
+    const p = Math.max(0, Math.min(1, Number(progress) || 0));
+    el.style.strokeDasharray = `${len.toFixed(2)}`;
+    const offset = reverse ? -len * (1 - p) : len * (1 - p);
+    el.style.strokeDashoffset = `${offset.toFixed(2)}`;
+    return len;
+  }
+
+  // Headless 原语 ②：沿 SVG 路径采样坐标与切线角度（用于沿轨运动自动对齐朝向）
+  function sampleSvgPath(pathEl, progress) {
+    if (!pathEl || typeof pathEl.getPointAtLength !== 'function') return { x: 0, y: 0, angleDeg: 0 };
+    const len = getCachedPathLength(pathEl);
+    if (!(len > 0)) return { x: 0, y: 0, angleDeg: 0 };
+    const p = Math.max(0, Math.min(1, Number(progress) || 0));
+    const d = p * len;
+    const eps = Math.min(1, len * 0.005);
+    const pt = pathEl.getPointAtLength(d);
+    const p0 = pathEl.getPointAtLength(Math.max(0, d - eps));
+    const p1 = pathEl.getPointAtLength(Math.min(len, d + eps));
+    const angleDeg = (Math.atan2(p1.y - p0.y, p1.x - p0.x) * 180) / Math.PI;
+    return { x: pt.x, y: pt.y, angleDeg };
+  }
+
+  // Headless 原语 ③：将 HUD/DOM 标签钉死在 3D/SVG 世界坐标点上（同轴防漂移）
+  function pinDomToWorld(domEl, cam, wx, wy, { offsetX = 0, offsetY = 0, anchor = 'center' } = {}) {
+    if (!domEl) return { x: 0, y: 0 };
+    const pt = worldToScreen(cam, wx, wy);
+    const sx = pt.x + offsetX;
+    const sy = pt.y + offsetY;
+    const anchorShift = anchor === 'top-left' ? 'translate(0, 0)' : anchor === 'bottom-center' ? 'translate(-50%, -100%)' : 'translate(-50%, -50%)';
+    domEl.style.position = 'absolute';
+    domEl.style.left = `${sx.toFixed(2)}px`;
+    domEl.style.top = `${sy.toFixed(2)}px`;
+    domEl.style.transform = anchorShift;
+    return { x: sx, y: sy };
+  }
+
   // 单行底部字幕直接切换（遵循 D1 豁免边界：句末去标点，不做淡入淡出）
   function setSubtitle(cues, t) {
     if (!subEl) return;
@@ -404,5 +454,10 @@ export function createHybridStage({
     };
   }
 
-  return { W, H, P, ctx, three, pipKeepout, beginFrame, endFrame, drawGlow, drawOversizedCursor, setSvgPart, setSubtitle, worldToScreen };
+  return {
+    W, H, P, ctx, three, pipKeepout,
+    beginFrame, endFrame, drawGlow, drawOversizedCursor,
+    setSvgPart, drawSvgPath, sampleSvgPath, pinDomToWorld,
+    setSubtitle, worldToScreen,
+  };
 }

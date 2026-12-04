@@ -30,6 +30,7 @@
 // --grain N adds temporal film grain in ffmpeg (keeps page frames compressible). 0 = none.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { loadChromium, launch, serve, resolveTarget, openPage, warnSoftwareGL, parseSize, args, die } from './lib/browser.mjs';
 import { textHook } from './lib/text-hook.mjs';
@@ -280,11 +281,27 @@ async function determinism() {
     }, [a[i].toString('base64'), b[i].toString('base64')]);
     if (d > 0.0005) bad.push(`${ts[i]}s (${(d * 100).toFixed(2)}% pixels differ)`);
   }
+  const entryPath = target.entry ? path.resolve(target.entry) : null;
+  const entryHash = entryPath && fs.existsSync(entryPath)
+    ? crypto.createHash('sha256').update(fs.readFileSync(entryPath)).digest('hex').slice(0, 16)
+    : null;
+  const reportPath = typeof opt.out === 'string'
+    ? (opt.out.endsWith('.json') ? path.resolve(opt.out) : path.join(path.resolve(opt.out), 'determinism.json'))
+    : path.join(target.root, 'qa', 'determinism.json');
+  fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+  fs.writeFileSync(reportPath, JSON.stringify({
+    entry: entryPath,
+    entryHash,
+    generatedAt: new Date().toISOString(),
+    passed: bad.length === 0,
+    frames: ts,
+    bad,
+  }, null, 2) + '\n');
   if (bad.length) {
     console.error(`NOT deterministic at ${bad.join(', ')}.\nSomething depends on render order: state carried between frames, Math.random()/Date.now()/performance.now(), CSS transitions/animations, requestAnimationFrame, or async loads finishing late.`);
     await finish(1);
   }
-  console.log(`deterministic: ${ts.length} frames match across render orders (${ts.join(', ')} s)`);
+  console.log(`deterministic: ${ts.length} frames match across render orders (${ts.join(', ')} s) -> ${reportPath}`);
 }
 
 // ───────────────────────────────── video ─────────────────────────────────

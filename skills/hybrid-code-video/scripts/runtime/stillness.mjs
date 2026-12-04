@@ -19,6 +19,7 @@
 // 旧的 freezedetect −55dB 只能发现完全冻结；粒子微闪、装饰细动就能让它判“通过”，所以不再作为门禁。
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
@@ -373,8 +374,9 @@ export function main(argv = process.argv.slice(2)) {
   const result = scoreStillness({area: measured.area, fps: measured.fps, comp: measured.comp, cuts: measured.cuts, allowedCuts, readings});
   const benchmark = loadBenchmark(args.benchmark);
   fs.mkdirSync(args.out, {recursive: true});
+  const videoHash = crypto.createHash('sha256').update(fs.readFileSync(args.video)).digest('hex').slice(0, 16);
   const report = {
-    video: path.resolve(args.video), duration: round(measured.duration), ...result,
+    video: path.resolve(args.video), videoHash, generatedAt: new Date().toISOString(), duration: round(measured.duration), ...result,
     benchmark: benchmark ? {id: benchmark.id, title: benchmark.title, ratio: benchmark.stats?.ratio, longestSec: benchmark.stats?.longestSec,
       compositionHoldShare: benchmark.composition?.holdShare ?? null, compositionLongestHoldSec: benchmark.composition?.longestHoldSec ?? null} : null,
     area: measured.area.map(v => round(v, 3)),

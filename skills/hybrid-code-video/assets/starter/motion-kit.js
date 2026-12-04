@@ -51,15 +51,26 @@ export const LAG = { near: 3 / 60, mid: 5 / 60, far: 7 / 60 };
 export const seg = (t, start, end, e = ease.process) => e(window01(t, start, end));
 
 export const bump = (t, start, dur) => {
+  if (!(dur > 0)) return 0;
   const u = (t - start) / dur;
   return u > 0 && u < 1 ? Math.sin(u * Math.PI) : 0;
 };
 
-// 受力过冲阶跃（默认单次利落过冲）
+// 受力过冲阶跃（默认单次利落过冲；对 zeta >= 1 临界/过阻尼与 omega <= 0 做安全防护）
 export function dampedStep(dt, { zeta = 0.55, omega = 9.5 } = {}) {
-  if (dt <= 0) return 0;
-  const wd = omega * Math.sqrt(1 - zeta * zeta);
-  return 1 - Math.exp(-zeta * omega * dt) * (Math.cos(wd * dt) + (zeta * omega / wd) * Math.sin(wd * dt));
+  if (dt <= 0 || !(omega > 0)) return 0;
+  const z = Math.max(0.01, zeta);
+  if (z < 1) {
+    const wd = omega * Math.sqrt(1 - z * z);
+    return 1 - Math.exp(-z * omega * dt) * (Math.cos(wd * dt) + ((z * omega) / wd) * Math.sin(wd * dt));
+  }
+  if (Math.abs(z - 1) < 1e-6) {
+    return 1 - Math.exp(-omega * dt) * (1 + omega * dt);
+  }
+  const s = Math.sqrt(z * z - 1);
+  const r1 = -omega * (z - s);
+  const r2 = -omega * (z + s);
+  return 1 - (r2 * Math.exp(r1 * dt) - r1 * Math.exp(r2 * dt)) / (r2 - r1);
 }
 
 // 接触后余摆
@@ -77,12 +88,16 @@ export function shake(dt, { hz = 9, decay = 11, span = 0.36 } = {}) {
   return dt > 0 && dt < span ? Math.sin(dt * 2 * Math.PI * hz) * Math.exp(-dt * decay) : 0;
 }
 
-// 多事件滞后响应叠加
-export function respond(t, events, fn, { lag = LAG.near } = {}) {
+// 多事件滞后响应叠加（支持 maxAbs 幅度上限保护，避免密集事件叠加导致过度抖动）
+export function respond(t, events, fn, { lag = LAG.near, maxAbs = null } = {}) {
+  if (!Array.isArray(events) || !events.length) return 0;
   let sum = 0;
   for (const e of events) {
     const dt = t - e.t - lag;
     if (dt > 0) sum += fn(dt, e);
+  }
+  if (maxAbs != null && maxAbs > 0) {
+    sum = Math.max(-maxAbs, Math.min(maxAbs, sum));
   }
   return sum;
 }
@@ -95,6 +110,9 @@ export function actionEnvelope(t, start, { anticipation = 0.14, release = 0.16, 
 
 // 重力落体（可见下落 >=0.3s，触地 9% 压扁、-2.5% 回弹、3 帧滞后底座受压）
 export function drop(t, t0, t1, height) {
+  if (!(t1 > t0)) {
+    throw new RangeError(`drop requires t1 > t0 (got t0=${t0}, t1=${t1})`);
+  }
   if (t < t0) return { y: -height, squash: 0, contact: false, follower: 0, visible: false };
   if (t < t1) {
     const u = (t - t0) / (t1 - t0);
@@ -166,4 +184,32 @@ export function evalCameraTrack(t, keys) {
   }
   const last = keys[keys.length - 1];
   return { x: last.x, y: last.y, zoom: last.zoom ?? 1, rot: last.rot ?? 0 };
+}
+
+// 声明式相机轨道封装（无皮肤 Headless 原语：自动解析 follow 目标锚点并按时间排序求值）
+export function createCameraRig(rawKeys = [], { W = 1920, H = 1080 } = {}) {
+  const resolved = [...rawKeys]
+    .sort((a, b) => a.t - b.t)
+    .map((k) => {
+      const zoom = Math.max(1e-4, k.zoom ?? 1);
+      const rot = k.rot ?? 0;
+      if (k.follow) {
+        const solved = solveFollowCamera({
+          wx: k.follow.wx,
+          wy: k.follow.wy,
+          screenX: k.follow.screenX ?? W / 2,
+          screenY: k.follow.screenY ?? H / 2,
+          zoom,
+          rot,
+          W,
+          H,
+        });
+        return { t: k.t, ...solved, ease: k.ease };
+      }
+      return { t: k.t, x: k.x ?? 0, y: k.y ?? 0, zoom, rot, ease: k.ease };
+    });
+  return {
+    keys: resolved,
+    at: (t) => evalCameraTrack(t, resolved),
+  };
 }

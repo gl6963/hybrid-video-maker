@@ -54,7 +54,7 @@ description: 多要素连续讲解动画总控技能（HTML/CSS + SVG可动机�
 ### Step 2B：定视觉基线（`DESIGN.md`）+ 真可动部件试动（🛑 人工审阅点 ①）
 - 阅读 [01_器物隐喻与反卡片词典.md](references/01_器物隐喻与反卡片词典.md) 与 [03_六层混合舞台与版式秩序.md](references/03_六层混合舞台与版式秩序.md)。
 - 将 Step 2A 拍板的对标来源与 3 条形式基因落盘至 `00_control/DESIGN.md`（按 [DESIGN.template.md](assets/templates/DESIGN.template.md)），用**真实可拆分的 SVG/Three.js/Canvas 代码部件**（严禁用 AI 生成整张静态图冒充！）输出 1–3 张本片代表静帧。
-- **试动铁律**：静态好看 ≠ 动起来成立。首次建立画风时，直接基于该真实部件源渲染一段 **6–10 秒带原配音的试动小样**（覆盖一次完整「起因→动作→滞后反馈→接棒」），跑过确定性与静止度初检后连同静帧交用户确认。同系列续作沿用已确认 `DESIGN.md` 时可跳过此步。
+- **试动铁律**：静态好看 ≠ 动起来成立。首次建立画风时，直接基于该真实部件源渲染一段 **6–10 秒带原配音的试动小样**（覆盖一次完整「起因→动作→滞后反馈→接棒」），跑过确定性与静止度初检后连同静帧交用户确认；同时将本片**跨 2 段以上复用**的 2–4 个核心风格器物/排版/底纹沉淀为当前项目专属的 `<project>/shared/props.js`（不做跨片固定外观库，保留每部片子的独立审美基因）。同系列续作沿用已确认 `DESIGN.md` 时可跳过此步。
 
 ### Step 3：划大段 + 全片四问文字剧本（🛑 人工审阅点 ②）
 - 阅读 [02_连续空间与镜头工程学.md](references/02_连续空间与镜头工程学.md)。
@@ -72,7 +72,7 @@ description: 多要素连续讲解动画总控技能（HTML/CSS + SVG可动机�
 ### Step 5：分批派工实现 + 四重自动体检与五层自诊
 - 阅读 [04_五层自诊返修与四重门禁.md](references/04_五层自诊返修与四重门禁.md)。
 - **执行分批纪律与防卡死红线**：
-  1. **第 1 批（`seg_01` 样片先行）**：先完成 `seg_01` 四层确定性编码 + 机械/物理拟音（复用 `assets/starter/mech-sfx.py` 拷入 `shared/mech-sfx.py`，自带两遍精确 `-14.0 LUFS` 响度），跑通下方四重门禁并交审；将修好的公共器物、配色常量与运动封装提取至 `shared/`，登记 `approve --target seg_01`。
+  1. **第 1 批（`seg_01` 样片先行）**：先完成 `seg_01` 四层确定性编码 + 机械/物理拟音（复用 `assets/starter/mech-sfx.py` 拷入 `shared/mech-sfx.py`，自带两遍精确 `-14.0 LUFS` 响度），跑通下方四重门禁并用真实报告 JSON 登记 `ledger.mjs record-qa` 后交审；将修好的本片跨段公共器物、配色常量与运动封装冻结至 `shared/props.js`（`ledger.mjs` 自动将 `shared/` 与各段源码、`words.json` 纳入输入哈希依赖），登记 `approve --target seg_01`。
   2. **第 2 批（并行加速 + 10–15 分钟看门狗）**：运行 `node <skill>/scripts/ledger.mjs check-gate <project> --gate batch-parallel` 通过后，总控按 [segment_task.template.md](assets/templates/segment_task.template.md) 生成各段任务书（含**自净接缝契约**与**禁 `-c:v copy` MP4 重封装红线**），调用 `invoke_subagent` 并行启动 `seg_02..seg_N` 子 Agent。**看门狗纪律**：若某并行分段落后其余已完工分段超过 10–15 分钟，总控必须主动查 `manage_subagents list` 与该段输出文件状态，发现底层命令卡死立即 `kill` 并由总控接管补渲，严禁无限等待。
 - **每段交回前必过的「四重硬门禁 + 盲审自诊」**（未全过严禁回传或交用户）：
   1. **确定性与空档检**：`motion-kit` 的 `chain(beats)` 零未处理 `>0.5s` 死空档 + `render.mjs --determinism` 跨序 6 帧 100% 一致；
@@ -100,6 +100,7 @@ node "$S_HYB/fetch_ref_video.mjs" --ids "<选定风格ID>" --out <project>/02_de
 node "$S_HYB/ledger.mjs" init <project> --mode pure
 node "$S_HYB/ledger.mjs" set-ref <project> --source <catalog|hybrid> --ref "<ID>" --genes "<基因1;基因2;基因3>" --note "<拍板说明>"
 node "$S_HYB/ledger.mjs" sync <project>
+node "$S_HYB/ledger.mjs" record-qa <project> --seg seg_01 --determinism <seg_dir>/qa/determinism.json --stillness <seg_dir>/qa/stillness/stillness.json --tech <seg_dir>/qa/tech-qa.json
 node "$S_HYB/ledger.mjs" approve <project> --target <design|storyboard|seg_01|picture-lock|final> --note "<用户原话>"
 node "$S_HYB/ledger.mjs" check-gate <project> --gate <batch-1|batch-parallel|picture-lock|final>
 node "$S_HYB/audit-storyboard.mjs" --storyboard <project>/02_design/storyboard.md --words <project>/01_input/words.json

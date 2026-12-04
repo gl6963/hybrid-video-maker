@@ -2,6 +2,26 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [1.3.1] - 2026-12-04
+
+### Fixed
+- **Ledger Render-Input Dependency Completeness (`ledger.mjs` schema `1.2`)**:
+  - Included `wordsHash`, recursive `sharedHash` (`<project>/shared/`), and recursive segment `codeHash` (`segments/seg_XX/`) in `effectiveInputHash`, preventing stale videos or outdated QA approvals from surviving edits to `words.json`, `index.html`, or shared components while preserving strict per-segment isolation.
+- **Cryptographic QA Report Trust Chain (`ledger.mjs` + `runtime/render.mjs` + `stillness.mjs` + `inspect.mjs`)**:
+  - Updated `render.mjs --determinism`, `stillness.mjs`, and `inspect.mjs qa` to emit hashed JSON reports (`entryHash` / `videoHash`).
+  - Hardened `ledger.mjs record-qa` to reject bare `--determinism pass` / `--tech pass` strings by default and verify that all three report hashes match the current `index.html` and `out.mp4`.
+- **Dual Pass State for Storyboard Auditing (`audit-storyboard.mjs`)**:
+  - Distinguished `PASS` (corpus-verified anchors) from `PASS_WITHOUT_ALIGNMENT` (when `--words`/`--script` is omitted), plus optional `--require-alignment` hard enforcement.
+- **Motion Math Boundary Guards (`motion-kit.js`)**:
+  - Added `t1 > t0` `RangeError` guard in `drop()`, `dur > 0` guard in `bump()`, critically/over-damped `zeta >= 1` & `omega <= 0` safety in `dampedStep()`, and `maxAbs` clamping in `respond()`.
+
+### Added
+- **Headless Visual Primitives & Per-Project Visual Kit Contract (`hybrid-stage.js` + `motion-kit.js` + `SKILL.md`)**:
+  - Added style-agnostic headless primitives without coupling appearance: `drawSvgPath()` (WeakMap-cached path length), `sampleSvgPath()` (point + tangent angle), `pinDomToWorld()` (drift-free world-to-screen HUD pinning), and `createCameraRig()` (declarative follow-camera track).
+  - Formalized the per-project `<project>/shared/props.js` contract in `SKILL.md` and `segment_task.template.md` (tracked automatically by `ledger.mjs`).
+- **Level-1 Automated Engineering Test Suite (`tests/level1-engineering.test.mjs`)**:
+  - Added a zero-dependency 15-test Node suite verifying ledger cascading invalidation, QA hash trust chain, storyboard dual pass states, motion guards, and headless stage primitives.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added

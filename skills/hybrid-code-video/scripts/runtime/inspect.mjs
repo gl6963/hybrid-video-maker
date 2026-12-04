@@ -19,6 +19,7 @@
 // declared hold are reported as intended holds instead of dead air. SHOTS = [{ id, t0, t1 }] makes motion report per shot.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { args, die } from './lib/browser.mjs';
@@ -287,6 +288,19 @@ async function qa() {
     if (r.status !== 0) console.log('  ! the audio review material is incomplete (audio check failed above); loudness / peak checks were measured separately');
   }
   const failed = checks.filter(c => !c[0]).length;
+  const videoHash = crypto.createHash('sha256').update(fs.readFileSync(video)).digest('hex').slice(0, 16);
+  const qaJsonPath = `${outPrefix}-qa.json`;
+  fs.writeFileSync(qaJsonPath, JSON.stringify({
+    video: path.resolve(video),
+    videoHash,
+    generatedAt: new Date().toISOString(),
+    passed: failed === 0,
+    allSpecChecked: unchecked.length === 0,
+    failed,
+    unchecked,
+    checks: checks.map(([ok, label, detail]) => ({ ok, label, detail })),
+  }, null, 2) + '\n');
+  console.log(`  qa report: ${qaJsonPath}`);
   if (failed) console.log(`\n${failed} technical check(s) FAILED: fix before delivery.`);
   else if (unchecked.length) console.log(`\nThe ${checks.length} checks that ran passed, but ${unchecked.join(', ')} were NOT checked: rerun with the brief's spec before calling this accepted.`);
   else console.log('\nAll technical checks passed. Now review the images against references/review.md.');
