@@ -1,8 +1,6 @@
-﻿---
+---
 name: hybrid-code-video
 description: 多要素连续讲解动画总控技能（HTML/CSS + SVG可动机构 + Three.js局部真3D + Canvas粒子 + 物理时间轴）。以已定稿的「文稿+配音」或「粗剪口播视频+文稿」为唯一起点，采用「一总控 + 首批先行 + 多分段并行子Agent + SHA-256段落哈希账本」架构，融合反卡片器物词典、四问因果节拍表、连续空间反算运镜、五层病根自诊与双硬门禁（stillness + 广播级QA）产出可编辑代码成片与双4K封面。当用户已备好文稿与配音（或粗剪口播片），要求制作高质量代码动画、动态B-roll讲解视频或去PPT化知识视频时调用。
-version: 1.2.0
-license: MIT
 ---
 
 # Hybrid Code-Video SOP（多要素连续讲解动画总控技能）
@@ -44,13 +42,13 @@ license: MIT
 - 提取真实音频时长与 **0.01s 词级时间戳**（`01_input/words.json`），必须用定稿原文校对修正英文与专有名词识别错拆（如 `Antigravity`、`Three.js`、`Paid Pro`）；没有真实词点依据时，严禁凭字数瞎猜毫秒卡点。
 - 生成单行动态规划字幕轨（每行 ≤ 20 字，句末去标点，专有名词原子保护；`pip` 模式自动读取人物圆环安全边界），**并在各分段 `index.html` 中直接调用 `hybrid-stage.js` 的 `loadSubtitlesFromWordsUrl('./words.json')` 消费词轴作为唯一真相源，严禁手抄硬编码字幕时间数组**。
 
-### Step 2A：开源总库选型 + 选中原片物理拆解（轻决策，已指定参考/同系列续作时跳过）
+### Step 2A：开源总库双轴选型 + 选中原片物理拆解（🛑 人工拍板点，已指定参考/同系列续作时跳过）
 - 阅读 [05_开源总库选型与原片拆解.md](references/05_开源总库选型与原片拆解.md)。
-- **全量索引 + 5 维三赛道匹配（不再扫描本地旧库或盲截画廊首屏）**：
-  1. 运行 `node <skill>/scripts/match_styles.mjs --script <project>/01_input/script_final.md --out <project>/qa/style_candidates`（首次缺失本地索引时自动调用 `sync_catalog.mjs` 免登录拉取 `lemo-opuscar` 99 + `mg-styles-15` 15 + `awesome-opus5-5` 703 共 **817+ 风格全量库**），按 5 维内容画像从「精准契合 / 跨界惊喜 / 轻量高效」3 条赛道各召回 3 个候选并自动拉图拼出 `candidates_board.png`；
-  2. 总控用 `read_file` 亲眼读完 `candidates_board.png` 与 `candidates_brief.md`，筛出气质拉开的 **《3 选 1 对标提案卡》** 交用户 30 秒拍板（支持单选或双风格混搭）。
-- **拍板后立刻下原片拆解 + 写入账本**：
-  1. 运行 `node <skill>/scripts/fetch_ref_video.mjs --ids "<选定ID>" --out <project>/02_design/ref_analysis`，仅下载拍板选中的参考原片 `.mp4` 与 `STYLE.md`/`prompt`，并自动调用 `runtime/inspect.mjs` 产出 **24 格接触表 `ref-sheet.png` + 切镜节拍 `ref-grid.json` + 运动热力图 `ref-heat.png`**；
+- **阶段 1｜6 维 Visual DNA 双轴选型与可视化交审（严禁越权提前下原片）**：
+  1. 先由总控结合本期文案与视觉审美定好硬过滤（如 `--aspect 16:9`、`--exclude-register playful`）与 3 个在「明暗基底 × 色温 × 呈现形式」上拉开梯度的视觉方向，运行 `node <skill>/scripts/match_styles.mjs --script <project>/01_input/script_final.md --out <project>/qa/style_candidates`（缺失或升级索引时自动调 `sync_catalog.mjs` 用真实封面像素为全部 **817+** 风格注入 6 维 Visual DNA）；
+  2. 总控用 `read_file` 亲眼读完 `candidates_board.png` 与 `candidates_brief.md`，淘汰违和项后，**必须将 `candidates_board.png` 嵌入可视化 Artifact 直接呈现给用户**（严禁只甩本地文件路径），并附上 **《3 选 1 对标提案卡》**（支持单选或“形式借 A + 色调借 B”跨案例混搭），**停下来等待用户明确拍板！**
+- **阶段 2｜用户拍板后才按需下原片拆解 + 写入账本（硬门禁：未获用户拍板严禁调用 `fetch_ref_video.mjs`）**：
+  1. 收到用户拍板后，运行 `node <skill>/scripts/fetch_ref_video.mjs --ids "<选定ID>" --out <project>/02_design/ref_analysis`，仅下载拍板选中的参考原片 `.mp4` 与 `STYLE.md`/`prompt`，并自动调用 `runtime/inspect.mjs` 产出 **24 格接触表 `ref-sheet.png` + 切镜节拍 `ref-grid.json` + 运动热力图 `ref-heat.png`**；
   2. 总控用 `read_file` 亲眼读懂原片构图、转场机理与运动预算后，写入账本：`node <skill>/scripts/ledger.mjs set-ref <project> --source <catalog|hybrid> --ref "<ID>" --genes "<基因1;基因2;基因3>" --note "<用户拍板原话>"`。
 
 ### Step 2B：定视觉基线（`DESIGN.md`）+ 真可动部件试动（🛑 人工审阅点 ①）

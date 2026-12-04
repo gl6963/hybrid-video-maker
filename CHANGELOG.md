@@ -2,6 +2,23 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [1.3.0] - 2026-12-04
+
+### Added
+- **6-Dimensional Visual DNA & Real-Pixel Poster Analyzer (`_probe_posters.py` + `sync_catalog.mjs` schema `1.3.1`)**:
+  - Added `skills/hybrid-code-video/scripts/_probe_posters.py` (Pillow-based) to measure true cover pixel dimensions, aspect ratio (`16:9` / `9:16` / `1:1`), background brightness (`light-paper` / `crisp-white` / `dark` / `mid`), color temperature (`warm` / `cool` / `mono` / `vivid` / `neutral`), and saturation across all **817** open-source styles, permanently cached in `~/.cache/hybrid-code-video/visual_metrics_cache.json`.
+  - Added `to-png` representative-frame extraction in `_probe_posters.py` so animated WebP covers from `mg-styles-15` render crisply in `candidates_board.png` without blank placeholder tiles.
+- **Verified Direct-MP4 Guarantee (`has_direct_video`)**:
+  - Audited all 817 catalog video URLs and discovered that while `lemo-opuscar` (99/99) and `mg-styles-15` (15/15) are 100% downloadable MP4s, `awesome-opus5-5` splits into **418 hosted MP4s** (non-null `skillry_url`) and **285 prompt+poster-only entries** (`/_prompts/`, HTTP 404).
+  - `sync_catalog.mjs` now tags `has_direct_video` (`532` verified MP4s total), and `match_styles.mjs` enforces `has_direct_video` by default (override with `--allow-prompt-only`) so every candidate on the 9-grid board is guaranteed downloadable in Step 2B.
+
+### Improved
+- **Dual-Axis Visual Matching & De-Biased Scoring (`match_styles.mjs`)**:
+  - Upgraded from content-keyword matching to orthogonal **Content × Visual Design (Ground × Temp × Form × Register)** matching with hard global filters (`--aspect 16:9`, `--exclude-register`, `--exclude-form`, `--ground`, `--temp`) and director-customizable 3-direction rows (`--track-a/b/c`, `--tracks-json`).
+  - Reduced legacy source-privilege bonus (`+5.0/+4.5` → `+1.0` tie-breaker), added regex word boundaries (`\bpaper\b`, `\bink\b`, `\bbook\b`) to eliminate substring false positives (e.g. `wallpaper` / `link` / `Distilbook`), and routed SaaS product hype teasers / ad promos cleanly into `ui-hud` so they do not pollute editorial/humanities boards.
+- **Strict Step 2A Human Approval Gate (`SKILL.md` + `05_开源总库选型与原片拆解.md`)**:
+  - Codified two hard rules: agents must visually present `candidates_board.png` inline in a UserFacing Artifact alongside the curated 3-option proposal card, and must **hard-stop** before invoking `fetch_ref_video.mjs` until the user explicitly approves a selection.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added

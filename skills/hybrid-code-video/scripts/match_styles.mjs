@@ -1,31 +1,33 @@
 #!/usr/bin/env node
-// match_styles.mjs — Step 2A 五维内容画像 + 三赛道全量（817+）视觉基因召回与候选真图拼板脚本
+// match_styles.mjs (V1.3) — 内容需求 × 视觉设计（6 维 Visual DNA）双轴正交匹配引擎
 //
-// 摒弃僵硬关键词查目录和盲截首屏：
-//   1. 读取本地全量 style_catalog.json（缺失或传 --refresh 时自动调用 sync_catalog.mjs 同步三仓 817+ 风格）；
-//   2. 从 --script <script_final.md> 自动推断（或由参数显式覆盖）5 维视觉画像：
-//      ① 信息密度/字数承重 ② 叙事骨架 ③ 情绪温度 ④ 实证嵌屏需求 ⑤ 时长与渲染性价比；
-//   3. 按 3 条强制差异化赛道从 817 库各召回 N 个高分候选（默认每道 3 个 = 9 个）：
-//      - Track A (exact-fit)       精准契合稳妥派
-//      - Track B (editorial-twist) 跨界破圈惊喜派（强制与赛道 A 类别错开，打破科技=黑蓝HUD刻板印象）
-//      - Track C (lightweight-code) 高效量产/混搭派（优先 light-2d / hybrid-2.5d，适合中长片分段并行）
-//   4. 仅下载这 9 个入围候选的高清 poster_url 并用 ffmpeg 拼成带编号标注的 candidates_board.png，
-//      连同完整 candidates.json 与 candidates_brief.md 输出，供 Agent 读图终筛出《3 选 1 提案卡》。
+// 核心升级（解决纯文本关键词撞库导致竖屏/比特币/搞笑卡通混入的顽疾）：
+//   1. 全局硬过滤：默认 --aspect 16:9（基于封面真实像素宽高，直接拦截 9:16 竖屏废候选）、
+//      支持 --exclude-register / --exclude-form / --ground / --temp 全局视觉约束；
+//   2. 导演三方向双轴检索：支持通过 --track-a / --track-b / --track-c（或 --tracks-json）显式指定
+//      每条赛道的 色调(ground/temp) + 呈现形式(forms) + 气场(registers) + 关键词，
+//      未传时按文稿题材自动生成 3 个在「明暗基底 × 色温 × 呈现媒介」上显著拉开梯度的视觉方向；
+//   3. Pillow 安全解帧动态 WebP，消灭 mg-styles-15 封面占位黑块，每格标注完整 Visual DNA 徽章。
 //
 // 用法:
-//   node match_styles.mjs --script <01_input/script_final.md> --out <project>/qa/style_candidates
-//                         [--catalog <path>] [--refresh] [--per-track 3]
-//                         [--narrative <versus|timeline|explainer|review|story>]
-//                         [--mood <calm|urgent|warm|sharp>] [--evidence <high|mid|low>]
-//                         [--duration <sec>] [--query "<extra English/Chinese hints>"]
+//   node match_styles.mjs --script <script_final.md> --out <dir>
+//     [--aspect 16:9|9:16|any] [--exclude-register playful] [--exclude-form ui-hud]
+//     [--ground light|dark|mid|any] [--temp warm|cool|mono|vivid|any]
+//     [--track-a "label=...;ground=light-paper,mid;temp=warm;forms=editorial-collage,archival-doc;registers=prestigious"]
+//     [--track-b "..."] [--track-c "..."] [--tracks-json <spec.json>]
+//     [--per-track 3] [--refresh] [--query "<extra hints>"]
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_CATALOG_PATH, syncCatalog } from './sync_catalog.mjs';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROBE_PY = path.join(__dirname, '_probe_posters.py');
+
 function parseArgs(argv) {
-  const f = { 'per-track': 3, refresh: false };
+  const f = { 'per-track': 3, aspect: '16:9', refresh: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--') && argv[i + 1] && !argv[i + 1].startsWith('--')) {
@@ -38,158 +40,330 @@ function parseArgs(argv) {
   return f;
 }
 
-function inferProfile(scriptText, flags) {
+function splitList(val) {
+  if (!val) return [];
+  return String(val).split(/[,，]/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
+function parseTrackSpec(raw, fallbackLabel) {
+  const spec = { label: fallbackLabel, ground: [], temp: [], forms: [], registers: [], keywords: [] };
+  for (const part of String(raw || '').split(/[;；]/)) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim().toLowerCase();
+    const v = part.slice(idx + 1).trim();
+    if (k === 'label') spec.label = v;
+    else if (k === 'ground') spec.ground = splitList(v);
+    else if (k === 'temp') spec.temp = splitList(v);
+    else if (k === 'forms' || k === 'form') spec.forms = splitList(v);
+    else if (k === 'registers' || k === 'register') spec.registers = splitList(v);
+    else if (k === 'keywords' || k === 'kw') spec.keywords = splitList(v);
+  }
+  return spec;
+}
+
+function autoPlanProfileAndTracks(scriptText, flags) {
   const clean = String(scriptText || '').replace(/\s+/g, ' ');
   const cjk = (clean.match(/[\u4e00-\u9fff]/g) || []).length;
-  const nums = (clean.match(/\d+(?:\.\d+)?/g) || []).length;
-  const estDur = Number(flags.duration) || Math.round((cjk / 260) * 60);
+  const estDur = Number(flags.duration) || Math.round((Math.max(cjk, 120) / 260) * 60);
 
-  // Infer narrative structure
-  let narrative = flags.narrative;
-  if (!narrative) {
-    if (/(对比|vs|两家|一边|另一头|阵营|博弈|竞争|对手|刹车|监管)/i.test(clean)) narrative = 'versus';
-    else if (/(先|然后|第[一二三]|历史|年前|时间线|演进|从.*到)/i.test(clean)) narrative = 'timeline';
-    else if (/(价格|美元|元|省钱|套餐|划算|实测|对比|值不值)/i.test(clean)) narrative = 'review';
-    else narrative = 'explainer';
+  // Detect domain archetype
+  const isHumanities = /(文学|诺贝尔|作家|小说|诗歌|历史|传记|艺术|手稿|书页|故乡|流亡|授奖词|电影|哲学|美学|文化)/i.test(clean);
+  const isTechFinance = /(AI|模型|算力|芯片|上市|IPO|估值|华尔街|融资|监管|立法|科技|OpenAI|Anthropic|算法|商业)/i.test(clean);
+  const isReview = /(价格|美元|元|省钱|套餐|实测|对比|值不值|评测|攻略|教程)/i.test(clean);
+  const isSerious = isHumanities || /(安全|漏洞|危机|监管|战争|创伤|深度|复盘|真相|调查)/i.test(clean);
+
+  const excludeRegisters = new Set(splitList(flags['exclude-register']));
+  if (!flags['exclude-register'] && isSerious) {
+    excludeRegisters.add('playful');
+  }
+  const excludeForms = new Set(splitList(flags['exclude-form']));
+
+  let domain = 'general';
+  let defaultTracks;
+
+  if (isHumanities) {
+    domain = 'humanities-literature';
+    defaultTracks = [
+      {
+        key: 'A',
+        label: 'A · 书卷纸媒拼贴风（暖米亮底 × 拼贴/档案）',
+        ground: ['light-paper', 'mid'],
+        temp: ['warm', 'neutral'],
+        forms: ['editorial-collage', 'archival-doc'],
+        registers: ['prestigious'],
+        keywords: ['vintage', 'collage', 'paper', 'archive', 'lighttable', 'book', 'editorial', 'letterpress', 'magazine'],
+      },
+      {
+        key: 'B',
+        label: 'B · 古典雕版手艺风（亮底/单色 × 版画/手绘/排版）',
+        ground: ['light-paper', 'crisp-white'],
+        temp: ['warm', 'mono'],
+        forms: ['handcrafted-art', 'typography'],
+        registers: ['prestigious'],
+        keywords: ['engraving', 'woodcut', 'watercolor', 'ink', 'sketch', 'calligraphy', 'book', 'print', 'bauhaus', 'swiss'],
+      },
+      {
+        key: 'C',
+        label: 'C · 胶片纪实/现代杂志风（暗底/高反差 × 档案/纪实）',
+        ground: ['dark', 'mid'],
+        temp: ['mono', 'warm', 'cool'],
+        forms: ['archival-doc', 'data-journalism', 'typography'],
+        registers: ['cinematic', 'prestigious', 'analytical'],
+        keywords: ['newsreel', 'documentary', 'film', 'noir', 'dither', 'monochrome', 'portrait', 'timeline', 'caption'],
+      },
+    ];
+  } else if (isTechFinance) {
+    domain = 'tech-finance-analysis';
+    defaultTracks = [
+      {
+        key: 'A',
+        label: 'A · 硬核数据新闻与证据风（高反差/暗底 × 数据新闻/调查）',
+        ground: ['dark', 'mid'],
+        temp: ['cool', 'warm', 'mono'],
+        forms: ['data-journalism', 'archival-doc', 'diagram-mechanical'],
+        registers: ['analytical', 'cinematic'],
+        keywords: ['caption-news', 'investigation', 'briefing', 'ledger', 'chart', 'satellite', 'hud', 'diagram', 'wireframe'],
+      },
+      {
+        key: 'B',
+        label: 'B · 破圈工程图纸/档案台风（亮底/蓝图 × 机械线稿/拼贴）',
+        ground: ['light-paper', 'crisp-white', 'mid'],
+        temp: ['warm', 'cool'],
+        forms: ['diagram-mechanical', 'editorial-collage', 'handcrafted-art'],
+        registers: ['prestigious', 'analytical'],
+        keywords: ['blueprint', 'lighttable', 'line-art', 'cutaway', 'bauhaus', 'swiss', 'vintage-collage', 'engraving'],
+      },
+      {
+        key: 'C',
+        label: 'C · 现代极简矢量/微距立体风（清爽排版 × 矢量/2.5D）',
+        ground: ['crisp-white', 'light-paper', 'dark'],
+        temp: ['cool', 'neutral', 'mono'],
+        forms: ['typography', 'diagram-mechanical', '3d-diorama'],
+        registers: ['analytical', 'cinematic'],
+        keywords: ['minimal', 'vector', 'isometric', 'swiss', 'typography', 'clean', 'explainer', '3d'],
+      },
+    ];
+  } else if (isReview) {
+    domain = 'product-review-explainer';
+    defaultTracks = [
+      {
+        key: 'A',
+        label: 'A · 瑞士网格清爽评测风（极简白底 × 矢量/数据）',
+        ground: ['crisp-white', 'light-paper'],
+        temp: ['cool', 'neutral'],
+        forms: ['diagram-mechanical', 'data-journalism', 'typography'],
+        registers: ['analytical'],
+        keywords: ['flat-vector', 'swiss', 'bauhaus', 'clean', 'chart', 'comparison', 'explainer', 'line-art'],
+      },
+      {
+        key: 'B',
+        label: 'B · 杂志拼贴编辑部风（暖纸底 × 拼贴/手绘）',
+        ground: ['light-paper', 'mid'],
+        temp: ['warm'],
+        forms: ['editorial-collage', 'handcrafted-art'],
+        registers: ['prestigious', 'analytical'],
+        keywords: ['editorial', 'collage', 'paper', 'sketch', 'whiteboard', 'magazine'],
+      },
+      {
+        key: 'C',
+        label: 'C · 暗黑科技拆解风（暗底 × 界面/2.5D）',
+        ground: ['dark'],
+        temp: ['cool', 'vivid'],
+        forms: ['ui-hud', '3d-diorama', 'diagram-mechanical'],
+        registers: ['analytical', 'cinematic'],
+        keywords: ['hud', 'dashboard', 'isometric', 'terminal', 'dark', 'glass'],
+      },
+    ];
+  } else {
+    domain = 'general-explainer';
+    defaultTracks = [
+      {
+        key: 'A',
+        label: 'A · 精准信息图解风（亮底/中调 × 线稿/数据）',
+        ground: ['light-paper', 'crisp-white'],
+        temp: ['neutral', 'cool'],
+        forms: ['diagram-mechanical', 'data-journalism'],
+        registers: ['analytical'],
+        keywords: ['explainer', 'diagram', 'line-art', 'infographic', 'vector'],
+      },
+      {
+        key: 'B',
+        label: 'B · 质感手艺/拼贴风（暖米底 × 版画/拼贴）',
+        ground: ['light-paper', 'mid'],
+        temp: ['warm'],
+        forms: ['editorial-collage', 'handcrafted-art'],
+        registers: ['prestigious'],
+        keywords: ['collage', 'engraving', 'paper', 'editorial', 'watercolor'],
+      },
+      {
+        key: 'C',
+        label: 'C · 电影感暗调叙事风（暗底 × 档案/立体）',
+        ground: ['dark'],
+        temp: ['cool', 'mono'],
+        forms: ['archival-doc', '3d-diorama', 'typography'],
+        registers: ['cinematic'],
+        keywords: ['documentary', 'noir', 'film', '3d', 'typography'],
+      },
+    ];
   }
 
-  // Infer mood
-  let mood = flags.mood;
-  if (!mood) {
-    if (/(失控|危险|警报|越狱|急刹|炮轰|漏洞|危机|冲突|后背发凉)/i.test(clean)) mood = 'urgent';
-    else if (/(历史|故事|人物|艺术|手绘|温和|日常|生活)/i.test(clean)) mood = 'warm';
-    else if (/(算账|省钱|直接|干脆|真相|拆穿|算盘)/i.test(clean)) mood = 'sharp';
-    else mood = 'calm';
+  // Override with --tracks-json or --track-a / --track-b / --track-c if supplied
+  let tracks = defaultTracks;
+  if (flags['tracks-json'] && fs.existsSync(flags['tracks-json'])) {
+    const custom = JSON.parse(fs.readFileSync(flags['tracks-json'], 'utf8').replace(/^\uFEFF/, ''));
+    if (Array.isArray(custom) && custom.length) {
+      tracks = custom.map((t, i) => ({
+        key: String.fromCharCode(65 + i),
+        label: t.label || `Track ${String.fromCharCode(65 + i)}`,
+        ground: (t.ground || []).map((s) => s.toLowerCase()),
+        temp: (t.temp || []).map((s) => s.toLowerCase()),
+        forms: (t.forms || []).map((s) => s.toLowerCase()),
+        registers: (t.registers || []).map((s) => s.toLowerCase()),
+        keywords: (t.keywords || []).map((s) => s.toLowerCase()),
+      }));
+    }
+  } else {
+    if (flags['track-a']) tracks[0] = { key: 'A', ...parseTrackSpec(flags['track-a'], tracks[0].label) };
+    if (flags['track-b']) tracks[1] = { key: 'B', ...parseTrackSpec(flags['track-b'], tracks[1].label) };
+    if (flags['track-c']) tracks[2] = { key: 'C', ...parseTrackSpec(flags['track-c'], tracks[2].label) };
   }
 
-  // Infer evidence window need
-  let evidence = flags.evidence;
-  if (!evidence) {
-    evidence = /(宣布|报道|公告|官网|新闻|上市|立法|国会|文件|数据|估值|研究)/i.test(clean) ? 'high' : 'mid';
-  }
-
-  const density = nums >= 10 || cjk >= 700 ? 'high' : (cjk >= 300 ? 'mid' : 'low');
-
-  // Auto-extract domain topic tokens for semantic matching
-  const topicHints = [];
-  if (/(AI|模型|算力|芯片|代码|软件|算法|科技|互联网|OpenAI|Anthropic|Google)/i.test(clean)) {
-    topicHints.push('ai', 'tech', 'code', 'system', 'network', 'terminal', 'hud', 'circuit', 'diagram', 'data', 'cyber', 'dashboard', 'monitor');
-  }
-  if (/(万亿|亿|美元|上市|IPO|估值|华尔街|融资|金融|账本|价格|商业|资本|市场)/i.test(clean)) {
-    topicHints.push('finance', 'chart', 'ledger', 'news', 'editorial', 'documentary', 'newspaper', 'investigation', 'data', 'economy', 'briefing', 'ticker');
-  }
-  if (/(安全|漏洞|越狱|监管|立法|国会|警报|红线|刹车|风险|限制)/i.test(clean)) {
-    topicHints.push('investigation', 'evidence', 'archive', 'blueprint', 'instrument', 'gauge', 'dossier', 'wireframe', 'redline', 'alert', 'control');
-  }
-  if (/(历史|地理|国家|战争|城市|文化|人物|传记)/i.test(clean)) {
-    topicHints.push('map', 'history', 'documentary', 'archive', 'collage', 'print', 'woodcut', 'paper', 'editorial');
-  }
-  if (flags.query) {
-    topicHints.push(...String(flags.query).toLowerCase().split(/[\s,;，；]+/).filter(Boolean));
-  }
+  const globalQuery = splitList(String(flags.query || '').replace(/\s+/g, ','));
 
   return {
     cjk,
     estDur,
-    density,
-    narrative,
-    mood,
-    evidence,
-    topicHints: [...new Set(topicHints)],
+    domain,
+    aspect: String(flags.aspect || '16:9').toLowerCase(),
+    globalGround: String(flags.ground || 'any').toLowerCase(),
+    globalTemp: String(flags.temp || 'any').toLowerCase(),
+    excludeRegisters: [...excludeRegisters],
+    excludeForms: [...excludeForms],
+    requireVideo: !flags['allow-prompt-only'],
+    globalQuery,
+    tracks,
   };
 }
 
-function buildHaystack(e) {
-  return [
+function groundMatches(actual, wantedList) {
+  if (!wantedList.length) return false;
+  for (const w of wantedList) {
+    if (w === 'light' && (actual === 'light-paper' || actual === 'crisp-white')) return true;
+    if (w === actual) return true;
+  }
+  return false;
+}
+
+function passesHardFilters(e, prof) {
+  if (!e.poster_url) return false;
+  // Require a verified downloadable MP4 by default so every candidate on the 9-grid can actually be fetched & inspected!
+  if (prof.requireVideo && (!e.has_direct_video || !e.video_url)) {
+    return false;
+  }
+  const hay = `${e.category} ${e.category_en} ${e.summary} ${e.prompt || ''}`.toLowerCase();
+  if (e.category_en === 'Games' || e.category === 'interactive' || /\b(playable game|click to play|wasd|flappy|tetris|snake game|arcade game)\b/.test(hay)) {
+    return false;
+  }
+  const v = e.visual || {};
+  // Hard aspect filter (default 16:9 drops all 9:16 vertical videos!)
+  if (prof.aspect !== 'any' && v.aspect && v.aspect !== prof.aspect) {
+    return false;
+  }
+  // Hard register exclusions (e.g. exclude playful cartoons on serious topics!)
+  if (prof.excludeRegisters.includes(v.register)) {
+    return false;
+  }
+  // Hard form exclusions (if primary form is excluded)
+  if (prof.excludeForms.length && v.forms?.[0] && prof.excludeForms.includes(v.forms[0])) {
+    return false;
+  }
+  // Optional global ground / temp locks
+  if (prof.globalGround !== 'any' && !groundMatches(v.ground, [prof.globalGround])) {
+    return false;
+  }
+  if (prof.globalTemp !== 'any' && v.temp !== prof.globalTemp) {
+    return false;
+  }
+  // Domain sanity: drop obvious crypto/bitcoin toys & SaaS ad teasers when doing humanities/literature
+  if (prof.domain === 'humanities-literature' && /(\bbitcoin\b|\bcrypto\b|\bblockchain\b|\bnft\b|\bsolana\b|trading bot|\bmemecoin\b|\bsaas\b|product launch|hype teaser|ads campaign|chatgpt ads|your product|product ui)/i.test(hay)) {
+    return false;
+  }
+  return true;
+}
+
+function scoreForTrack(e, track, prof) {
+  const v = e.visual || {};
+  const hay = [
     e.id, e.slug, e.title, e.title_cn, e.category, e.category_en,
     e.summary, e.summary_cn, ...(e.uses || []), ...(e.tech_tags || []),
     (e.prompt || '').slice(0, 600),
   ].join(' ').toLowerCase();
+
+  let score = 0;
+
+  // 1. Visual DNA match (60% of total weight!)
+  // Presentation form match
+  const forms = v.forms || [];
+  if (track.forms.length) {
+    if (track.forms.includes(forms[0])) score += 18;
+    else if (forms[1] && track.forms.includes(forms[1])) score += 11;
+    else score -= 4;
+  }
+
+  // Ground (light vs dark) match — verified by real pixels!
+  if (track.ground.length) {
+    if (groundMatches(v.ground, track.ground)) score += 12;
+    else score -= 4;
+  }
+
+  // Color temperature match — verified by real pixels!
+  if (track.temp.length) {
+    if (track.temp.includes(v.temp)) score += 9;
+    else if (v.temp === 'neutral') score += 2;
+    else score -= 2;
+  }
+
+  // Register (prestige / analytical / cinematic / playful) match
+  if (track.registers.length) {
+    if (track.registers.includes(v.register)) score += 11;
+    else score -= 3;
+  }
+
+  // 2. Evidence & long-form code feasibility
+  if (v.evidence_fit === 'high') score += 4;
+  else if (v.evidence_fit === 'low') score -= 4;
+
+  if (prof.estDur > 90 && e.render_tier === 'heavy-3d') score -= 6;
+  if (e.render_tier === 'light-2d') score += 2.5;
+
+  // 3. Gentle tie-breaker only (do NOT let curated repos bury 700+ awesome-opus5-5 gems!)
+  if (e.source === 'lemo-opuscar') score += 1.0;
+  else if (e.source === 'mg-styles-15') score += 1.0;
+  else if (e.source === 'awesome-opus5-5' && e.category === 'explainer') score += 0.8;
+  else if (e.source === 'awesome-opus5-5' && e.category === 'motion') score += 0.5;
+
+  // 4. Semantic keyword reinforcement (capped & word-bounded so a single keyword or slug never overpowers Visual DNA)
+  let kwHits = 0;
+  for (const kw of track.keywords) {
+    const re = /^[a-z0-9-]+$/i.test(kw) ? new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i') : null;
+    if (re ? re.test(hay) : hay.includes(kw)) kwHits++;
+  }
+  let gHits = 0;
+  for (const kw of prof.globalQuery) if (hay.includes(kw)) gHits++;
+  score += Math.min(7, kwHits * 1.8) + Math.min(6, gHits * 1.5);
+
+  return +score.toFixed(2);
 }
 
-function scoreEntry(e, prof) {
-  const hay = buildHaystack(e);
-  let exact = 0;
-  let twist = 0;
-  let light = 0;
-
-  // Exclude pure interactive games from video explainer tracks
-  const isGame = e.category_en === 'Games' || e.category === 'interactive' || /\b(playable game|click to play|wasd|flappy|tetris|snake game|arcade game)\b/.test(hay);
-  if (isGame) return { exact: -50, twist: -50, light: -50 };
-
-  // Prefer entries with rich spec docs / real posters / curated quality
-  const qualityBonus =
-    (e.source === 'lemo-opuscar' ? 6.5 : 0) +
-    (e.source === 'mg-styles-15' ? 5.5 : 0) +
-    (e.source === 'awesome-opus5-5' && e.category === 'explainer' ? 4.5 : 0) +
-    (e.source === 'awesome-opus5-5' && e.category === 'motion' ? 3.2 : 0) +
-    (e.poster_url ? 2.0 : -5.0);
-
-  // 1. Topic / semantic keyword overlap
-  let topicHits = 0;
-  for (const kw of prof.topicHints) {
-    if (hay.includes(kw)) topicHits++;
-  }
-  exact += Math.min(18, topicHits * 2.4);
-
-  // 2. Narrative fit
-  if (prof.narrative === 'versus') {
-    if (/(split|compare|versus|dual|tension|ledger|news|investigation|briefing|debate|scale|balance|hud|line art|wireframe|blueprint)/.test(hay)) exact += 7;
-  } else if (prof.narrative === 'timeline') {
-    if (/(timeline|history|chronicle|scroll|documentary|archive|map|evolution|editorial|film|tape)/.test(hay)) exact += 7;
-  } else if (prof.narrative === 'review') {
-    if (/(comparison|price|table|chart|infographic|clean|swiss|flat|vector|bento|product|dashboard|explainer)/.test(hay)) exact += 7;
-  } else {
-    if (/(explainer|diagram|mechanism|how .* works|blueprint|infographic|cutaway|architecture|isometric|visual)/.test(hay)) exact += 7;
-  }
-
-  // 3. Mood & Evidence fit
-  if (prof.mood === 'urgent') {
-    if (/(investigation|hud|dark|noir|crt|radar|telemetry|alert|editorial|caption news|red|contrast|dossier|control)/.test(hay)) exact += 5;
-  } else if (prof.mood === 'calm') {
-    if (/(minimal|clean|editorial|swiss|blueprint|line|vector|diagram|bauhaus|lighttable|architectural)/.test(hay)) exact += 5;
-  } else if (prof.mood === 'warm') {
-    if (/(paper|craft|sketch|watercolor|collage|book|warm|hand|cel|print|magazine|editorial)/.test(hay)) exact += 5;
-  } else if (prof.mood === 'sharp') {
-    if (/(swiss|graphic|type|kinetic|bold|contrast|caption|poster|bauhaus|line art|editorial)/.test(hay)) exact += 5;
-  }
-
-  if (prof.evidence === 'high') {
-    if (/(documentary|investigation|archive|lighttable|news|briefing|evidence|screen|interface|editorial|newspaper|collage|dossier|report|data)/.test(hay)) {
-      exact += 6;
-      light += 4;
-    }
-  }
-
-  // 4. Long-form video render feasibility penalty for heavy-3d on >90s videos
-  if (prof.estDur > 90 && e.render_tier === 'heavy-3d') {
-    exact -= 4;
-    light -= 10;
-  }
-
-  // Track B (editorial-twist): deliberately elevate distinctive tactile / analog / editorial / graphic mediums!
-  const twistMedium = /(printmaking|woodcut|risograph|collage|lighttable|blueprint|bauhaus|paper|newspaper|dossier|type|kinetic|cel|hand|sketch|film|tape|diagram|isometric|miniature|diorama|art deco|swiss|editorial|chalkboard|whiteboard|cutaway|mechanical|brass|vintage)/.test(hay);
-  const clicheTech = /\b(cyberpunk|neon|matrix|synthwave|glowing grid)\b/.test(hay);
-  twist = qualityBonus + (twistMedium ? 12 : 0) + Math.min(8, topicHits * 1.3) + (clicheTech ? -6 : 2);
-  if (e.source === 'lemo-opuscar' || e.source === 'mg-styles-15') twist += 3;
-
-  // Track C (lightweight-code): crisp readability, light-2d / hybrid-2.5d, high info density, clean typography
-  const lightFit = e.render_tier === 'light-2d' ? 10 : (e.render_tier === 'hybrid-2.5d' ? 5 : -8);
-  const crispType = /(vector|line art|flat|diagram|swiss|bauhaus|caption|briefing|ledger|infographic|chart|clean|minimal|explainer|svg|canvas|typography|editorial|grid)/.test(hay);
-  light = qualityBonus + lightFit + (crispType ? 8 : 0) + Math.min(8, topicHits * 1.4);
-
-  exact += qualityBonus;
-  return { exact: +exact.toFixed(2), twist: +twist.toFixed(2), light: +light.toFixed(2) };
-}
-
-async function downloadFile(url, destPath, timeoutMs = 10000) {
+async function downloadFile(url, destPath, timeoutMs = 12000) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: ac.signal, headers: { 'User-Agent': 'hybrid-video-maker/1.2.0' } });
+    const res = await fetch(url, { signal: ac.signal, redirect: 'follow', headers: { 'User-Agent': 'hybrid-video-maker/1.3.0' } });
     if (!res.ok) return false;
     const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 512) return false;
+    if (buf.length < 256) return false;
     fs.writeFileSync(destPath, buf);
     return true;
   } catch {
@@ -223,89 +397,109 @@ if (flags.refresh || !fs.existsSync(catalogPath)) {
   catalog = await syncCatalog({ outPath: catalogPath });
 } else {
   catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8').replace(/^\uFEFF/, ''));
+  if (catalog.schemaVersion !== '1.3.1' || !catalog.entries?.[0]?.visual || typeof catalog.entries?.[0]?.has_direct_video !== 'boolean') {
+    console.log('[match_styles] upgrading catalog to v1.3.1 (6D Visual DNA + verified MP4 filter)...');
+    catalog = await syncCatalog({ outPath: catalogPath });
+  }
 }
 
 let scriptText = '';
 if (flags.script && fs.existsSync(flags.script)) {
   scriptText = fs.readFileSync(flags.script, 'utf8').replace(/^\uFEFF/, '');
 }
-const profile = inferProfile(scriptText, flags);
+const profile = autoPlanProfileAndTracks(scriptText, flags);
 
-const scored = catalog.entries.map((e) => ({ entry: e, scores: scoreEntry(e, profile) }));
+// Step 1: Apply hard filters first!
+const eligible = catalog.entries.filter((e) => passesHardFilters(e, profile));
+console.log(`\n=== Hybrid Code-Video Dual-Axis Style Matcher (v1.3) ===`);
+console.log(`Catalog: ${catalog.total} total -> ${eligible.length} eligible after hard filters (aspect=${profile.aspect}, exclude_reg=[${profile.excludeRegisters.join(',')}], domain=${profile.domain})`);
 
+// Step 2: Score & pick per track with cross-track uniqueness + source diversity
 const pickedIds = new Set();
-const trackACats = new Set();
+const trackResults = [];
 
-function pickTop(key, count, { avoidCats = null, maxPerSource = 2 } = {}) {
-  const sorted = [...scored].sort((a, b) => b.scores[key] - a.scores[key]);
-  const out = [];
+for (const tr of profile.tracks) {
+  const ranked = eligible
+    .map((e) => ({ entry: e, score: scoreForTrack(e, tr, profile) }))
+    .sort((a, b) => b.score - a.score);
+
+  const chosen = [];
   const srcCounts = {};
-  for (const item of sorted) {
-    const e = item.entry;
-    if (pickedIds.has(e.id) || item.scores[key] <= 0) continue;
-    if (avoidCats && avoidCats.has(e.category_en)) continue;
-    if ((srcCounts[e.source] || 0) >= maxPerSource) continue;
-    out.push({ ...e, match_score: item.scores[key] });
+  const form0Counts = {};
+  for (const r of ranked) {
+    const e = r.entry;
+    if (pickedIds.has(e.id)) continue;
+    // Encourage visual variety within each row (max 2 from same source, max 2 with same primary form if pool allows)
+    if ((srcCounts[e.source] || 0) >= 2 && chosen.length < perTrack) continue;
+    const f0 = e.visual?.forms?.[0] || 'other';
+    if ((form0Counts[f0] || 0) >= 2 && ranked.length > 20) continue;
+    chosen.push({ ...e, match_score: r.score });
     pickedIds.add(e.id);
     srcCounts[e.source] = (srcCounts[e.source] || 0) + 1;
-    if (out.length >= count) break;
+    form0Counts[f0] = (form0Counts[f0] || 0) + 1;
+    if (chosen.length >= perTrack) break;
   }
-  return out;
+  // Backfill if strict diversity prevented filling perTrack
+  if (chosen.length < perTrack) {
+    for (const r of ranked) {
+      if (pickedIds.has(r.entry.id)) continue;
+      chosen.push({ ...r.entry, match_score: r.score });
+      pickedIds.add(r.entry.id);
+      if (chosen.length >= perTrack) break;
+    }
+  }
+  trackResults.push({ ...tr, items: chosen });
 }
 
-const trackA = pickTop('exact', perTrack, { maxPerSource: 2 });
-for (const e of trackA) trackACats.add(e.category_en);
-const trackB = pickTop('twist', perTrack, { avoidCats: trackACats, maxPerSource: 2 });
-const trackC = pickTop('light', perTrack, { maxPerSource: 2 });
-
-const tracks = [
-  { key: 'A_exact_fit', label: 'Track A: Exact Fit', cn: '赛道 A · 精准契合稳妥派', items: trackA },
-  { key: 'B_editorial_twist', label: 'Track B: Editorial Twist', cn: '赛道 B · 跨界破圈惊喜派', items: trackB },
-  { key: 'C_lightweight_code', label: 'Track C: Lightweight Code', cn: '赛道 C · 轻量高效量产派', items: trackC },
-];
-
 fs.mkdirSync(path.join(outDir, 'posters'), { recursive: true });
-const allShortlisted = tracks.flatMap((tr, ti) =>
+const allShortlisted = trackResults.flatMap((tr) =>
   tr.items.map((item, idx) => ({
-    slot: `${String.fromCharCode(65 + ti)}${idx + 1}`,
-    track: tr.key,
-    track_cn: tr.cn,
+    slot: `${tr.key}${idx + 1}`,
+    track_key: tr.key,
+    track_label: tr.label,
     ...item,
   }))
 );
 
-console.log(`\n=== Hybrid Code-Video Style Matcher (catalog=${catalog.total} styles) ===`);
-console.log(`Profile: cjk=${profile.cjk}, estDur=${profile.estDur}s, density=${profile.density}, narrative=${profile.narrative}, mood=${profile.mood}, evidence=${profile.evidence}`);
-
-// Download posters in parallel (10s timeout each)
+// Step 3: Download posters & convert safely via Pillow (handles animated WebP!) -> ffmpeg labeled 640x360 tiles
 const fontArg = getSafeDrawtextPrefix();
 const tileFiles = [];
 await Promise.all(
   allShortlisted.map(async (c, i) => {
     const ext = path.extname(new URL(c.poster_url || 'https://x/a.webp').pathname) || '.webp';
     const rawFile = path.join(outDir, 'posters', `${c.slot}_${c.slug}${ext}`);
+    const staticPng = path.join(outDir, 'posters', `_static_${String(i).padStart(2, '0')}.png`);
     const tileFile = path.join(outDir, 'posters', `_tile_${String(i).padStart(2, '0')}.png`);
-    const ok = c.poster_url ? await downloadFile(c.poster_url, rawFile, 10000) : false;
+    const ok = c.poster_url ? await downloadFile(c.poster_url, rawFile, 12000) : false;
     c.local_poster = ok ? rawFile : null;
 
-    const labelTxt = escapeDrawtext(`${c.slot} | ${c.id} (${c.render_tier})`);
+    const v = c.visual || {};
+    const dnaTag = `${v.ground || '?'} ${v.temp || '?'} ${v.forms?.[0] || '?'}`;
+    const labelTxt = escapeDrawtext(`${c.slot} | ${c.id} [${dnaTag}]`);
     const drawOp = fontArg !== null
-      ? `,drawtext=${fontArg}text='${labelTxt}':x=12:y=12:fontsize=22:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=6`
+      ? `,drawtext=${fontArg}text='${labelTxt}':x=10:y=10:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.76:boxborderw=6`
       : '';
+
+    let srcForFfmpeg = rawFile;
+    if (ok && fs.existsSync(PROBE_PY)) {
+      const pr = spawnSync('python', [PROBE_PY, 'to-png', '--in', rawFile, '--out', staticPng], { windowsHide: true });
+      if (pr.status === 0 && fs.existsSync(staticPng)) srcForFfmpeg = staticPng;
+    }
+
     if (ok) {
       const r = spawnSync(
         'ffmpeg',
-        ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', rawFile, '-frames:v', '1',
+        ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-i', srcForFfmpeg, '-frames:v', '1',
          '-vf', `scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2:color=0x13161c${drawOp}`,
          tileFile],
         { windowsHide: true }
       );
+      try { fs.rmSync(staticPng, { force: true }); } catch {}
       if (r.status === 0 && fs.existsSync(tileFile)) {
         tileFiles[i] = tileFile;
         return;
       }
     }
-    // Fallback placeholder tile if poster failed
     spawnSync(
       'ffmpeg',
       ['-nostdin', '-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x181c24:s=640x360:d=0.04',
@@ -316,7 +510,6 @@ await Promise.all(
   })
 );
 
-// Stitch 3xN board (each row = 1 track!)
 const validTiles = tileFiles.filter(Boolean);
 const boardPath = path.join(outDir, 'candidates_board.png');
 if (validTiles.length > 0) {
@@ -333,34 +526,35 @@ if (validTiles.length > 0) {
 }
 
 const jsonOut = path.join(outDir, 'candidates.json');
-fs.writeFileSync(jsonOut, JSON.stringify({ profile, catalogTotal: catalog.total, board: boardPath, tracks, candidates: allShortlisted }, null, 2) + '\n', 'utf8');
+fs.writeFileSync(jsonOut, JSON.stringify({ profile, catalogTotal: catalog.total, eligibleCount: eligible.length, board: boardPath, tracks: trackResults, candidates: allShortlisted }, null, 2) + '\n', 'utf8');
 
-// Markdown brief for director agent
 const mdLines = [
-  `# Step 2A 候选风格召回清单（全量库 ${catalog.total} 风格）`,
+  `# Step 2A 双轴视觉选型候选清单（全量 ${catalog.total} → 硬过滤后 ${eligible.length}）`,
   ``,
-  `- **内容画像**：汉字约 \`${profile.cjk}\` · 预估时长 \`${profile.estDur}s\` · 密度 \`${profile.density}\` · 叙事 \`${profile.narrative}\` · 情绪 \`${profile.mood}\` · 实证需求 \`${profile.evidence}\``,
-  `- **预览拼板**：\`${boardPath}\`（每行对应一条赛道，共 ${allShortlisted.length} 个候选）`,
+  `- **硬过滤**：画幅 \`${profile.aspect}\` · 排除气场 \`[${profile.excludeRegisters.join(', ') || 'none'}]\` · 题材域 \`${profile.domain}\``,
+  `- **预览拼板**：\`${boardPath}\`（每行对应一个视觉设计方向，共 ${allShortlisted.length} 个候选）`,
   ``,
 ];
-for (const tr of tracks) {
-  mdLines.push(`## ${tr.cn}`);
-  for (const c of allShortlisted.filter((x) => x.track === tr.key)) {
+for (const tr of trackResults) {
+  mdLines.push(`## ${tr.label}`);
+  for (const c of allShortlisted.filter((x) => x.track_key === tr.key)) {
+    const v = c.visual || {};
     const nameStr = c.title_cn ? `${c.title_cn} (${c.title})` : c.title;
-    mdLines.push(`- **[${c.slot}] \`${c.id}\`** · ${nameStr} | \`${c.category}\` | \`${c.render_tier}\` | score=\`${c.match_score}\``);
+    mdLines.push(`- **[${c.slot}] \`${c.id}\`** · ${nameStr} | DNA: \`${v.aspect} · ${v.ground} · ${v.temp} · ${(v.forms || []).join('/')} · ${v.register}\` | score=\`${c.match_score}\``);
     mdLines.push(`  - 简介：${c.summary_cn || c.summary || '（见原 Prompt）'}`);
     mdLines.push(`  - 原片直链：${c.video_url}`);
-    if (c.spec_url) mdLines.push(`  - 规范/提示词：${c.spec_url}`);
   }
   mdLines.push('');
 }
 const mdOut = path.join(outDir, 'candidates_brief.md');
 fs.writeFileSync(mdOut, mdLines.join('\n'), 'utf8');
 
-for (const tr of tracks) {
-  console.log(`\n${tr.cn}:`);
-  for (const c of allShortlisted.filter((x) => x.track === tr.key)) {
-    console.log(`  [${c.slot}] ${c.id.padEnd(28)} | ${(c.title_cn || c.title).slice(0, 26).padEnd(26)} | ${c.render_tier.padEnd(11)} | score=${c.match_score}`);
+for (const tr of trackResults) {
+  console.log(`\n${tr.label}:`);
+  for (const c of allShortlisted.filter((x) => x.track_key === tr.key)) {
+    const v = c.visual || {};
+    const dna = `${v.ground}/${v.temp}/${v.forms?.[0]}/${v.register}`;
+    console.log(`  [${c.slot}] ${c.id.padEnd(28)} | ${dna.padEnd(42)} | score=${c.match_score}`);
   }
 }
 console.log(`\n[OK] Board -> ${boardPath}`);
