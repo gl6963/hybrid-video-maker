@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { buildRepairTicket } from './build_repair_ticket.mjs';
 
 const readUtf8 = (p) => fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
 const sha256Text = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex').slice(0, 16);
@@ -350,6 +351,29 @@ if (cmd === 'record-qa') {
 
   const allPassed = detPass && stillnessPass && techPass;
 
+  let repairTicketMeta = null;
+  if (!allPassed) {
+    const built = buildRepairTicket({
+      project: proj,
+      segId,
+      stillnessPath: stRep?.path || null,
+      techPath: techRep?.path || null,
+      determinismPath: detRep?.path || null,
+      textCheckPath: flags['text-check'] || null,
+      extractFrames: !flags['no-frames'],
+      maxAttempts: Number(flags['max-attempts']) || 3,
+    });
+    repairTicketMeta = {
+      status: built.ticketJson.status,
+      attempt: built.ticketJson.attempt,
+      maxAttempts: built.ticketJson.maxAttempts,
+      circuitBreakerTripped: built.ticketJson.circuitBreakerTripped,
+      issueCount: built.ticketJson.issues.length,
+      mdPath: built.mdPath,
+      jsonPath: built.jsonPath,
+    };
+  }
+
   s.qa = {
     recordedAt: new Date().toISOString(),
     boundInputHash: s.effectiveInputHash,
@@ -363,11 +387,18 @@ if (cmd === 'record-qa') {
     tech: techPass,
     techReport: techReportMeta,
     allPassed,
+    repairTicket: repairTicketMeta,
   };
   syncProject(proj, state);
   saveLedger(proj, state);
   console.log(`[ledger] 已登记 ${segId} QA: allPassed=${allPassed} (status=${state.segments[segId].status}${allowUnverified ? ', UNVERIFIED_OVERRIDE' : ', hash-verified'})`);
-  process.exit(allPassed ? 0 : 2);
+  if (repairTicketMeta) {
+    console.error(`[ledger] 已自动生成返修工单 (第 ${repairTicketMeta.attempt}/${repairTicketMeta.maxAttempts} 轮, status=${repairTicketMeta.status}): ${repairTicketMeta.mdPath}`);
+    if (repairTicketMeta.circuitBreakerTripped) {
+      console.error(`[ledger] 🛑 触发 3 次熔断：严禁继续微调参数，必须上报总控回退第 1 层更换视觉方案！`);
+    }
+  }
+  process.exit(allPassed ? 0 : (repairTicketMeta?.circuitBreakerTripped ? 3 : 2));
 }
 
 if (cmd === 'approve') {

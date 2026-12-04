@@ -101,6 +101,7 @@ node "$S_HYB/ledger.mjs" init <project> --mode pure
 node "$S_HYB/ledger.mjs" set-ref <project> --source <catalog|hybrid> --ref "<ID>" --genes "<基因1;基因2;基因3>" --note "<拍板说明>"
 node "$S_HYB/ledger.mjs" sync <project>
 node "$S_HYB/ledger.mjs" record-qa <project> --seg seg_01 --determinism <seg_dir>/qa/determinism.json --stillness <seg_dir>/qa/stillness/stillness.json --tech <seg_dir>/qa/tech-qa.json
+node "$S_HYB/build_repair_ticket.mjs" --project <project> --seg seg_01   # QA 失败时由 record-qa 自动触发（也可手动生成带口播/剧本/3帧条的外科手术工单，3次失败自动熔断）
 node "$S_HYB/ledger.mjs" approve <project> --target <design|storyboard|seg_01|picture-lock|final> --note "<用户原话>"
 node "$S_HYB/ledger.mjs" check-gate <project> --gate <batch-1|batch-parallel|picture-lock|final>
 node "$S_HYB/audit-storyboard.mjs" --storyboard <project>/02_design/storyboard.md --words <project>/01_input/words.json

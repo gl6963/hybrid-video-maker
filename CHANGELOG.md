@@ -2,6 +2,14 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [1.3.2] - 2026-12-04
+
+### Added
+- **Surgical QA Repair Ticket Loop & 3-Strike Circuit Breaker (`build_repair_ticket.mjs` + `ledger.mjs`)**:
+  - Added `skills/hybrid-code-video/scripts/build_repair_ticket.mjs` to close the detection-to-repair feedback loop: parses exact failing windows from `stillness.json` / `determinism.json` / `tech-qa.json` / `text.json`, slices matching spoken lines from `words.json`, pulls the segment's highlight/fail-criterion/matching beat rows from `storyboard.md`, optionally extracts a 3-frame diagnostic strip (`start/mid/end`) via `ffmpeg`, computes explicit non-failing **Preserve List** windows, and emits `repair_ticket.md` + `repair_ticket.json`.
+  - Wired `ledger.mjs record-qa` to automatically trigger `buildRepairTicket()` on any QA failure, track consecutive repair attempts in `repair_history.json`, and trip a 3-strike circuit breaker (`CIRCUIT_BREAKER_TRIPPED`, exit code `3`) to force coordinator escalation back to Layer 1 instead of infinite curve tweaking.
+  - Expanded `tests/level1-engineering.test.mjs` with **Suite E** (now **18/18** automated tests).
+
 ## [1.3.1] - 2026-12-04
 
 ### Fixed

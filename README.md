@@ -2,7 +2,7 @@
 
 [![Agent Skills](https://img.shields.io/badge/Agent_Skills-Standard-blue)](https://agentskills.io)
 [![Skills](https://img.shields.io/badge/Skills-2_Decoupled_Modules-brightgreen)](#repository-structure)
-[![Version](https://img.shields.io/badge/version-1.3.1-informational)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.2-informational)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 一套解耦的上下游 **Agent Skills** 生产套件，覆盖从**「选题调研 → 去 AI 味干货口播定稿 → 0.01s 词级强制对齐」**到**「多要素代码动画（HTML/CSS + SVG 可动机构 + Three.js 局部真 3D + Canvas 粒子）→ 双硬门禁质检 → 精确帧数总装与双 4K 封面交付」**的完整端到端视频工程流水线。
@@ -69,8 +69,9 @@ hybrid-video-maker/
 │           ├── sync_catalog.mjs       # 免登录同步三大开源仓库 817 风格总库与 6 维 Visual DNA（标记 532 条可直下原片）
 │           ├── match_styles.mjs       # 内容 × 6 维视觉 DNA 双轴匹配、硬过滤与 9 宫格真图拼板
 │           ├── fetch_ref_video.mjs    # 按需下载选中原片 MP4 + sheet/grid/heat 物理拆解
-│           ├── ledger.mjs             # SHA-256 段落哈希账本与分批门禁
-│           ├── audit-storyboard.mjs   # 四问剧本前置门禁
+│           ├── ledger.mjs             # SHA-256 段落哈希账本、QA 报告信任链与分批门禁
+│           ├── build_repair_ticket.mjs # QA 失败外科手术式返修工单生成器（口播/剧本/3帧条 + 3次熔断）
+│           ├── audit-storyboard.mjs   # 四问剧本前置门禁（PASS / PASS_WITHOUT_ALIGNMENT 双态）
 │           ├── assemble.mjs           # 精确帧数总装 + 接缝图 + 两遍响度 + Master SRT + QA
 │           └── runtime/               # 完全自包含运行时（render / inspect / stillness / cover / audio / lib）
 ├── .env.example                       # 可选本机工具路径环境变量模板

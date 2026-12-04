@@ -30,5 +30,5 @@
    - [ ] `node <skill>/scripts/runtime/render.mjs segments/seg_XX --out segments/seg_XX/out.mp4 --size 1920x1080 --fps 30 --workers 3 --audio segments/seg_XX/audio/final.wav --crf 16`
    - [ ] `node <skill>/scripts/runtime/stillness.mjs --video segments/seg_XX/out.mp4 --out segments/seg_XX/qa/stillness --benchmark ep08-d07-v04`（状态为 `通过`，写出含 `videoHash` 的 `stillness.json`）
    - [ ] `node <skill>/scripts/runtime/inspect.mjs qa segments/seg_XX/out.mp4 --out segments/seg_XX/qa/tech --expect-size 1920x1080 --expect-fps 30 --expect-duration <DUR> --audio required`（9/9 项技术检查全绿，退出码 `0`，写出含 `videoHash` 的 `tech-qa.json`）
-   - [ ] 回传以上 3 份真实报告路径，由总控运行 `ledger.mjs record-qa` 核验哈希并入账。
+   - [ ] 回传以上 3 份真实报告路径，由总控运行 `ledger.mjs record-qa` 核验哈希并入账；若任一项未通过，必须先阅读自动生成的 `segments/seg_XX/qa/repair_ticket.md`（及局部 3 帧对照图），严格在 Preserve List 约束内仅修病灶时间窗，连续 3 轮未过则按熔断指令上报总控换视觉方案。
    - [ ] **去标签盲审自诊**：遮去解释小字后，器物动作本身能否演明本段 `A 致 B 变` 因果关系？未经过人工 1× 观看的观感项明示为“待总控与用户 1× 审看”。

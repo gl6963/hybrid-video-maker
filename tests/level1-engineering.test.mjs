@@ -15,6 +15,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const SKILL_DIR = path.join(REPO_ROOT, 'skills', 'hybrid-code-video');
 const LEDGER = path.join(SKILL_DIR, 'scripts', 'ledger.mjs');
 const AUDIT = path.join(SKILL_DIR, 'scripts', 'audit-storyboard.mjs');
+const REPAIR = path.join(SKILL_DIR, 'scripts', 'build_repair_ticket.mjs');
 const MOTION_URL = pathToFileURL(path.join(SKILL_DIR, 'assets', 'starter', 'motion-kit.js')).href;
 const STAGE_URL = pathToFileURL(path.join(SKILL_DIR, 'assets', 'starter', 'hybrid-stage.js')).href;
 
@@ -290,6 +291,98 @@ test('D1: drawSvgPath / sampleSvgPath / pinDomToWorld', () => {
   assert.equal(domEl.style.top, '570.00px');
   assert.equal(domEl.style.transform, 'translate(-50%, -100%)');
 });
+
+console.log('\n[Suite E] build_repair_ticket.mjs & ledger auto-ticket + 3-strike circuit breaker');
+const tmpE = fs.mkdtempSync(path.join(os.tmpdir(), 'hcv-l1-repair-'));
+try {
+  const proj = path.join(tmpE, 'proj');
+  assert.equal(runNode(LEDGER, ['init', proj, '--mode', 'pure']).status, 0);
+  fs.writeFileSync(path.join(proj, '00_control', 'DESIGN.md'), '# DESIGN\n', 'utf8');
+  fs.writeFileSync(path.join(proj, '01_input', 'voice.wav'), Buffer.from('WAV'));
+  fs.writeFileSync(path.join(proj, '01_input', 'words.json'), JSON.stringify({
+    words: [
+      { word: '开场', start: 0.5, end: 1.2 },
+      { word: '控制单元', start: 12.6, end: 13.8 },
+      { word: '发送指令信号', start: 14.0, end: 15.9 },
+      { word: '结束', start: 18.0, end: 19.0 },
+    ],
+  }), 'utf8');
+  fs.writeFileSync(path.join(proj, '02_design', 'storyboard.md'), `# 全片空间镜头表
+| 段落 | 空间策略 |
+| seg_01 | 2.5D |
+
+## seg_01
+- 本段看点：CPU 控制单元向算术模块发出指令脉冲
+- 失败判据：若只见粒子闪烁不见信号穿过总线即判失败
+
+| 节拍 | 口播 | ①疑问 | ②器物 | ③因果 | ④卡点 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| B1 | 控制单元发送指令信号 | 信号怎么传 | [母题:CPU控制单元] SVG | 脉冲激发 → 总线逐节点点亮 | @控制单元 推近 |
+`, 'utf8');
+
+  const segDir = path.join(proj, 'segments', 'seg_01');
+  fs.mkdirSync(path.join(segDir, 'qa'), { recursive: true });
+  fs.writeFileSync(path.join(segDir, 'index.html'), '<html>cpu</html>', 'utf8');
+  fs.writeFileSync(path.join(segDir, 'out.mp4'), Buffer.from('STUB_MP4'));
+  const entryHash = sha16(path.join(segDir, 'index.html'));
+  const videoHash = sha16(path.join(segDir, 'out.mp4'));
+  const detPath = path.join(segDir, 'qa', 'determinism.json');
+  const stFailPath = path.join(segDir, 'qa', 'stillness.json');
+  const techPassPath = path.join(segDir, 'qa', 'tech-qa.json');
+  fs.writeFileSync(detPath, JSON.stringify({ entryHash, passed: true }));
+  fs.writeFileSync(techPassPath, JSON.stringify({ videoHash, passed: true, failed: 0, checks: [] }));
+  fs.writeFileSync(stFailPath, JSON.stringify({
+    videoHash,
+    duration: 20.0,
+    status: '未通过',
+    reasons: ['12.5–16.2 秒构图 3.7 秒没变'],
+    measured: {
+      stillRuns: [],
+      composition: { holdShare: 0.2, holds: [{ start: 12.5, end: 16.2, duration: 3.7 }] },
+      cuts: [{ t: 7.4, kept: 0.12, registered: false }],
+    },
+  }));
+
+  test('E1: ledger record-qa failure auto-generates surgical repair_ticket with spoken words, storyboard beat & preserve windows', () => {
+    const r1 = runNode(LEDGER, ['record-qa', proj, '--seg', 'seg_01', '--determinism', detPath, '--stillness', stFailPath, '--tech', techPassPath, '--no-frames']);
+    assert.equal(r1.status, 2);
+    const ticketJson = JSON.parse(fs.readFileSync(path.join(segDir, 'qa', 'repair_ticket.json'), 'utf8'));
+    const ticketMd = fs.readFileSync(path.join(segDir, 'qa', 'repair_ticket.md'), 'utf8');
+    assert.equal(ticketJson.status, 'REPAIR_REQUIRED');
+    assert.equal(ticketJson.attempt, 1);
+    assert.equal(ticketJson.circuitBreakerTripped, false);
+    const compIssue = ticketJson.issues.find((i) => i.source === 'stillness:composition');
+    assert.ok(compIssue, 'missing composition issue');
+    assert.match(compIssue.spoken, /控制单元/);
+    assert.equal(compIssue.matchedBeats[0]?.beatId, 'B1');
+    assert.ok(ticketJson.preserveWindows.length >= 2, 'should compute non-failing preserve windows');
+    assert.match(ticketMd, /Preserve List/);
+    assert.match(ticketMd, /CPU 控制单元向算术模块发出指令脉冲/);
+  });
+
+  test('E2: 3 consecutive QA failures trip CIRCUIT_BREAKER_TRIPPED (exit code 3)', () => {
+    const r2 = runNode(LEDGER, ['record-qa', proj, '--seg', 'seg_01', '--determinism', detPath, '--stillness', stFailPath, '--tech', techPassPath, '--no-frames']);
+    assert.equal(r2.status, 2);
+    const r3 = runNode(LEDGER, ['record-qa', proj, '--seg', 'seg_01', '--determinism', detPath, '--stillness', stFailPath, '--tech', techPassPath, '--no-frames']);
+    assert.equal(r3.status, 3);
+    const ticketJson = JSON.parse(fs.readFileSync(path.join(segDir, 'qa', 'repair_ticket.json'), 'utf8'));
+    assert.equal(ticketJson.attempt, 3);
+    assert.equal(ticketJson.circuitBreakerTripped, true);
+    assert.equal(ticketJson.status, 'CIRCUIT_BREAKER_TRIPPED');
+  });
+
+  test('E3: standalone build_repair_ticket emits NO_ISSUES when all QA reports pass', () => {
+    const stPassPath = path.join(segDir, 'qa', 'stillness-pass.json');
+    fs.writeFileSync(stPassPath, JSON.stringify({ videoHash, duration: 20.0, status: '通过', measured: { stillRuns: [], composition: { holds: [] }, cuts: [] } }));
+    const res = runNode(REPAIR, ['--project', proj, '--seg', 'seg_01', '--stillness', stPassPath, '--tech', techPassPath, '--determinism', detPath, '--no-frames']);
+    assert.equal(res.status, 0, res.stderr);
+    const tj = JSON.parse(fs.readFileSync(path.join(segDir, 'qa', 'repair_ticket.json'), 'utf8'));
+    assert.equal(tj.status, 'NO_ISSUES');
+    assert.equal(tj.issues.length, 0);
+  });
+} finally {
+  fs.rmSync(tmpE, { recursive: true, force: true });
+}
 
 console.log(`\n=== SUMMARY: ${passed} PASSED, ${failed} FAILED ===`);
 process.exit(failed ? 1 : 0);
