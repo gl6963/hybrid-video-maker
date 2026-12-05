@@ -501,5 +501,109 @@ try {
   fs.rmSync(tmpF, { recursive: true, force: true });
 }
 
+// ───────────────────────────── Suite G: V2.1 Express Flow Modes & 3-Tier BGM Prompt Engine ─────────────────────────────
+console.log('\n[Suite G] V2.1 express-2 / express-3 flow gates & 3-tier duration-adaptive BGM prompt engine');
+
+const tmpG = fs.mkdtempSync(path.join(os.tmpdir(), 'hvm-test-g-'));
+try {
+  const proj = path.join(tmpG, 'v21_proj');
+  runNode(LEDGER, ['init', proj, '--mode', 'pure', '--flow', 'express-2']);
+  fs.writeFileSync(path.join(proj, '00_control', 'DESIGN.md'), '# DESIGN Recipe α\n暖琥珀 精密机械齿轮 珐琅徽章\n', 'utf8');
+  fs.writeFileSync(path.join(proj, '01_input', 'voice.wav'), Buffer.from('WAV_V21'));
+  fs.writeFileSync(path.join(proj, '01_input', 'words.json'), JSON.stringify({
+    words: [
+      { word: '齿轮', start: 0.2, end: 0.6 },
+      { word: '啮合', start: 1.4, end: 1.9 },
+    ],
+  }), 'utf8');
+  fs.writeFileSync(path.join(proj, '02_design', 'storyboard.md'), `# 全片空间镜头表
+## seg_01｜开篇
+- 本段看点：齿轮啮合启动
+## seg_02｜核心
+- 本段看点：双向阀门咬合
+## seg_03｜收尾
+- 本段看点：全景复盘收束
+`, 'utf8');
+
+  const seg1 = path.join(proj, 'segments', 'seg_01');
+  fs.mkdirSync(path.join(seg1, 'qa'), { recursive: true });
+  fs.writeFileSync(path.join(seg1, 'index.html'), '<html>s1</html>', 'utf8');
+  fs.writeFileSync(path.join(seg1, 'out.mp4'), Buffer.from('MP4_S1'));
+  const hEntry = sha16(path.join(seg1, 'index.html'));
+  const hVid = sha16(path.join(seg1, 'out.mp4'));
+  const detP = path.join(seg1, 'qa', 'det.json');
+  const stP = path.join(seg1, 'qa', 'st.json');
+  const techP = path.join(seg1, 'qa', 'tech.json');
+  fs.writeFileSync(detP, JSON.stringify({ entryHash: hEntry, passed: true }));
+  fs.writeFileSync(stP, JSON.stringify({ videoHash: hVid, status: '通过', measured: { ratio: 0.15, composition: { holdShare: 0 }, cuts: [] } }));
+  fs.writeFileSync(techP, JSON.stringify({ videoHash: hVid, passed: true, failed: 0 }));
+
+  test('G1: express-2 requires Step 2A set-ref + seg_01 technical QA, skips mid-approvals, still enforces final picture-lock', () => {
+    // Missing Step 2A refSelection -> must block
+    const g0 = runNode(LEDGER, ['check-gate', proj, '--gate', 'batch-parallel']);
+    assert.equal(g0.status, 2);
+    // Lock Step 2A recipe -> still blocked until seg_01 passes real QA
+    runNode(LEDGER, ['set-ref', proj, '--source', 'hybrid', '--ref', 'recipe-alpha', '--genes', 'V1;M3;M2']);
+    const g1 = runNode(LEDGER, ['check-gate', proj, '--gate', 'batch-parallel']);
+    assert.equal(g1.status, 2);
+    // Record real hash-verified QA on seg_01 -> express-2 unlocks batch-parallel without manual design/storyboard/seg_01 pause!
+    const qaRes = runNode(LEDGER, ['record-qa', proj, '--seg', 'seg_01', '--determinism', detP, '--stillness', stP, '--tech', techP]);
+    assert.equal(qaRes.status, 0, qaRes.stderr);
+    const g2 = runNode(LEDGER, ['check-gate', proj, '--gate', 'batch-parallel']);
+    assert.equal(g2.status, 0, g2.stderr);
+    // Final gate MUST still block without real human picture-lock!
+    const gFin = runNode(LEDGER, ['check-gate', proj, '--gate', 'final']);
+    assert.equal(gFin.status, 2);
+  });
+
+  test('G2: express-3 blocks batch-parallel until human approves seg_01 pilot, then passes', () => {
+    const sw = runNode(LEDGER, ['set-flow', proj, '--flow', 'express-3', '--note', '长片留30s首段安全阀']);
+    assert.equal(sw.status, 0, sw.stderr);
+    const gBlocked = runNode(LEDGER, ['check-gate', proj, '--gate', 'batch-parallel']);
+    assert.equal(gBlocked.status, 2);
+    const app = runNode(LEDGER, ['approve', proj, '--target', 'seg_01', '--note', '首段30s样片满意，并发后段']);
+    assert.equal(app.status, 0, app.stderr);
+    const gPass = runNode(LEDGER, ['check-gate', proj, '--gate', 'batch-parallel']);
+    assert.equal(gPass.status, 0, gPass.stderr);
+  });
+
+  test('G3: gen_bgm_prompt routes Tier A (<=175s), Tier B (3-10m loop), Tier C (>10m 3-act suite) & strips copyright artist refs', () => {
+    // Tier A (147s -> exact 2:30 single track) + copyright sanitizer check
+    const outA = path.join(proj, 'out', 'tierA.md');
+    const rA = runNode(BGM_GEN, ['--project', proj, '--duration', '147', '--style', '像周杰伦原声 暖琥珀齿轮', '--out', outA]);
+    assert.equal(rA.status, 0, rA.stderr);
+    const txtA = fs.readFileSync(outA, 'utf8');
+    assert.match(txtA, /档位 A/);
+    assert.match(txtA, /2:30/);
+    assert.doesNotMatch(txtA, /周杰伦/);
+
+    // Tier B (420s = 7min -> ~2:00 seamless loop + --bgm-loop)
+    const outB = path.join(proj, 'out', 'tierB.md');
+    const rB = runNode(BGM_GEN, ['--project', proj, '--duration', '420', '--bpm', '104', '--out', outB]);
+    assert.equal(rB.status, 0, rB.stderr);
+    const txtB = fs.readFileSync(outB, 'utf8');
+    assert.match(txtB, /档位 B/);
+    assert.match(txtB, /无缝循环/);
+    assert.match(txtB, /--bgm-loop/);
+
+    // Tier C (960s = 16min -> 3-act suite + bgm_chapters.json + --bgm-map)
+    const outC = path.join(proj, 'out', 'tierC.md');
+    const rC = runNode(BGM_GEN, ['--project', proj, '--duration', '960', '--out', outC]);
+    assert.equal(rC.status, 0, rC.stderr);
+    const txtC = fs.readFileSync(outC, 'utf8');
+    assert.match(txtC, /档位 C/);
+    assert.match(txtC, /Loop A/);
+    assert.match(txtC, /Loop B/);
+    assert.match(txtC, /Loop C/);
+    assert.match(txtC, /--bgm-map/);
+    const chapFile = path.join(proj, 'out', 'v21_proj_bgm_chapters.json');
+    assert.ok(fs.existsSync(chapFile), 'Tier C must emit chapters manifest JSON');
+    const chapJson = JSON.parse(fs.readFileSync(chapFile, 'utf8'));
+    assert.equal(chapJson.chapters.length, 3);
+  });
+} finally {
+  fs.rmSync(tmpG, { recursive: true, force: true });
+}
+
 console.log(`\n=== SUMMARY: ${passed} PASSED, ${failed} FAILED ===`);
 process.exit(failed ? 1 : 0);

@@ -192,9 +192,11 @@ function syncProject(proj, state) {
   return state;
 }
 
+const VALID_FLOWS = new Set(['standard', 'express-2', 'express-3']);
+
 const { cmd, project, flags } = parseArgs(process.argv);
 if (!cmd || !project) {
-  console.error('用法: node ledger.mjs <init|set-ref|sync|record-qa|approve|check-gate|status> <project_dir> [--flags]');
+  console.error('用法: node ledger.mjs <init|set-flow|set-ref|sync|record-qa|record-review|approve|check-gate|status> <project_dir> [--flags]');
   process.exit(1);
 }
 const proj = path.resolve(project);
@@ -203,9 +205,16 @@ if (cmd === 'init') {
   for (const d of ['00_control', '01_input', '02_design', 'shared', 'segments', 'qa', 'out']) {
     fs.mkdirSync(path.join(proj, d), { recursive: true });
   }
+  const flow = String(flags.flow || 'standard').trim().toLowerCase();
+  if (!VALID_FLOWS.has(flow)) {
+    console.error(`[ledger] 不支持的流程模式 --flow ${flow}，可选: standard | express-2 | express-3`);
+    process.exit(1);
+  }
   const initData = {
     schemaVersion: '2.0',
     mode: flags.mode || 'pure',
+    flow,
+    flowNote: String(flags.note || '').trim() || null,
     createdAt: new Date().toISOString(),
     refSelection: null,
     benchmarkContract: null,
@@ -214,11 +223,26 @@ if (cmd === 'init') {
   };
   syncProject(proj, initData);
   saveLedger(proj, initData);
-  console.log(`[ledger] 已初始化项目账本 (${initData.mode} 模式): ${ledgerPath(proj)}`);
+  console.log(`[ledger] 已初始化项目账本 (${initData.mode} 模式 / flow=${initData.flow}): ${ledgerPath(proj)}`);
   process.exit(0);
 }
 
 const state = syncProject(proj, loadLedger(proj));
+
+if (cmd === 'set-flow') {
+  const flow = String(flags.flow || '').trim().toLowerCase();
+  const note = String(flags.note || '').trim();
+  if (!VALID_FLOWS.has(flow)) {
+    console.error('用法: node ledger.mjs set-flow <project> --flow <standard|express-2|express-3> [--note "<用户授权说明>"]');
+    process.exit(1);
+  }
+  state.flow = flow;
+  if (note) state.flowNote = note;
+  state.flowUpdatedAt = new Date().toISOString();
+  saveLedger(proj, state);
+  console.log(`[ledger] 已切换流程模式 -> flow=${flow}${note ? ` (${note})` : ''}`);
+  process.exit(0);
+}
 
 if (cmd === 'set-ref') {
   const source = String(flags.source || 'local').trim();
@@ -243,7 +267,8 @@ if (cmd === 'set-ref') {
 
 if (cmd === 'sync' || cmd === 'status') {
   saveLedger(proj, state);
-  console.log(`=== Hybrid Code-Video 账本状态 (${state.mode}) ===`);
+  const flowMode = state.flow || 'standard';
+  console.log(`=== Hybrid Code-Video 账本状态 (${state.mode} / flow=${flowMode}) ===`);
   if (state.refSelection) {
     console.log(`对标选型 (2A) : [${state.refSelection.source}] ${state.refSelection.ref} | 基因: ${state.refSelection.genes.join(' / ')}`);
   } else {
@@ -515,12 +540,24 @@ if (cmd === 'approve') {
 
 if (cmd === 'check-gate') {
   const gate = flags.gate;
+  const flowMode = state.flow || 'standard';
+  const isExpress = flowMode === 'express-2' || flowMode === 'express-3';
   const reasons = [];
-  const designOk = state.approvals?.design && !state.approvals.design.stale && Boolean(state.hashes.designHash);
-  const sbOk = state.approvals?.storyboard && !state.approvals.storyboard.stale && Boolean(state.hashes.storyboardFullHash);
+  const designExists = Boolean(state.hashes.designHash);
+  const sbExists = Boolean(state.hashes.storyboardFullHash);
+  const designOk = state.approvals?.design && !state.approvals.design.stale && designExists;
+  const sbOk = state.approvals?.storyboard && !state.approvals.storyboard.stale && sbExists;
+  const refOk = Boolean(state.refSelection && state.refSelection.ref);
 
-  if (!designOk) reasons.push('DESIGN.md 未确认或修改后已过期');
-  if (!sbOk) reasons.push('storyboard.md 文字剧本未确认或修改后已过期');
+  if (isExpress) {
+    // 直通模式必留 ①：Step 2A 风格/配方拍板绝不可省；DESIGN.md 与 storyboard.md 必须已落盘（由自动门禁把关）
+    if (!refOk) reasons.push(`直通模式 (${flowMode}) 必留点 ① 未完成：请先在 Step 2A 拍板风格配方并执行 ledger.mjs set-ref`);
+    if (!designExists) reasons.push('缺少 00_control/DESIGN.md');
+    if (!sbExists) reasons.push('缺少 02_design/storyboard.md');
+  } else {
+    if (!designOk) reasons.push('DESIGN.md 未确认或修改后已过期');
+    if (!sbOk) reasons.push('storyboard.md 文字剧本未确认或修改后已过期');
+  }
 
   const segIds = Object.keys(state.segments).sort();
   if (!segIds.length) reasons.push('storyboard.md 中没有 ## seg_XX 段落');
@@ -528,8 +565,16 @@ if (cmd === 'check-gate') {
   if (gate === 'batch-parallel') {
     const firstId = segIds[0] || 'seg_01';
     const first = state.segments[firstId];
-    if (!first || first.status !== 'locked') {
-      reasons.push(`分批放行阻断：首段样片 ${firstId} 尚未完成四重 QA 并获得用户锁定确认 (当前状态: ${first?.status || '缺失'})，严禁提前全量并发！`);
+    if (flowMode === 'express-2') {
+      // 极致直通（2 停点）：首段仍必须通过完整 5 重技术 QA 且哈希有效，仅豁免中途停顿等人类审首段
+      if (!first || !first.qaCurrent || !first.qa?.allPassed) {
+        reasons.push(`极致直通 (express-2) 分批阻断：首段试点 ${firstId} 尚未通过有效前置 QA (当前状态: ${first?.status || '缺失'})，技术门禁严禁跳过！`);
+      }
+    } else {
+      // standard 与 express-3（稳健直通 3 停点）：首段必须 QA 全过 + 人类 30s 样片锁定确认
+      if (!first || first.status !== 'locked') {
+        reasons.push(`分批放行阻断 (${flowMode})：首段样片 ${firstId} 尚未完成四重 QA 并获得用户锁定确认 (当前状态: ${first?.status || '缺失'})，严禁提前全量并发！`);
+      }
     }
   } else if (gate === 'picture-lock' || gate === 'final') {
     for (const id of segIds) {
@@ -539,19 +584,20 @@ if (cmd === 'check-gate') {
       }
     }
     if (gate === 'final') {
+      // 无论 standard / express-2 / express-3，必留 ②：人类 1× 实播锁画验收绝不可省略！
       const composite = sha256Text(Object.entries(state.segments).map(([k, v]) => `${k}:${v.videoHash}`).join('|'));
       if (!state.approvals?.pictureLock || state.approvals.pictureLock.boundHash !== composite) {
-        reasons.push('全片尚未完成当前版本的 1× 审看锁画确认 (picture-lock)');
+        reasons.push(`全片尚未完成当前版本的 1× 实播审看锁画确认 (picture-lock，${flowMode} 必留终审底线)`);
       }
     }
   }
 
   saveLedger(proj, state);
   if (reasons.length) {
-    console.error(`[GATE FAIL: ${gate}]\n  - ` + reasons.join('\n  - '));
+    console.error(`[GATE FAIL: ${gate} | flow=${flowMode}]\n  - ` + reasons.join('\n  - '));
     process.exit(2);
   }
-  console.log(`[GATE PASS: ${gate}] 所有前置哈希与质量条件满足，允许放行。`);
+  console.log(`[GATE PASS: ${gate} | flow=${flowMode}] 所有前置哈希与质量条件满足，允许放行。`);
   process.exit(0);
 }
 

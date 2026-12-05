@@ -10,7 +10,8 @@
 // 用法:
 //   node assemble.mjs --project <project_dir> [--out <out/master.mp4>] [--srt <out/master.srt>]
 //                     [--segments seg_01,seg_02,...] [--fps 30|60] [--crf 16] [--preset fast]
-//                     [--bgm <01_input/bgm.wav>] [--bgm-level -18] [--bgm-duck-db -14]
+//                     [--bgm <01_input/bgm.wav>] [--bgm-loop] [--bgm-xfade 2.5] [--bgm-map <chapters.json>]
+//                     [--bgm-level -18] [--bgm-duck-db -14]
 //                     [--allow-unverified] [--skip-qa]
 
 import fs from 'node:fs';
@@ -23,7 +24,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSPECT_SCRIPT = path.join(__dirname, 'runtime', 'inspect.mjs');
 
 function parseArgs(argv) {
-  const f = { fps: null, crf: 16, preset: 'fast', 'bgm-level': -18, 'bgm-duck-db': -14, 'allow-unverified': false, 'skip-qa': false };
+  const f = {
+    fps: null,
+    crf: 16,
+    preset: 'fast',
+    'bgm-level': -18,
+    'bgm-duck-db': -14,
+    'bgm-loop': false,
+    'bgm-xfade': 2.5,
+    'allow-unverified': false,
+    'skip-qa': false,
+  };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--') && argv[i + 1] && !argv[i + 1].startsWith('--')) {
@@ -67,6 +78,53 @@ function probeVideo(mp4Path) {
   const frames = Number(vs.nb_read_packets || vs.nb_frames || 0);
   const dur = Number(j.format.duration || 0);
   return { w: vs.width, h: vs.height, fps, frames, dur };
+}
+
+function probeAudioDuration(audioPath) {
+  try {
+    const out = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', audioPath],
+      { encoding: 'utf8', windowsHide: true }
+    );
+    const d = parseFloat(out.trim());
+    return Number.isFinite(d) && d > 0 ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+// 用 FFmpeg acrossfade 将单段可循环 BGM 无缝交叉淡化平铺至目标时长 targetDur（避免 aloop 硬切跳拍）
+function buildCrossfadeLoopedBgm(srcPath, targetDur, xfadeSec, outWav, workDir) {
+  const srcDur = probeAudioDuration(srcPath) || targetDur;
+  const xf = Math.max(0.2, Math.min(xfadeSec, srcDur * 0.25));
+  const normSrc = path.join(workDir, `bgm_norm_${path.basename(outWav)}`);
+  runFF(['-i', srcPath, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', normSrc], 'normalize bgm source');
+
+  if (srcDur >= targetDur - 0.15) {
+    runFF(['-i', normSrc, '-af', `atrim=0:${targetDur.toFixed(6)},asetpts=PTS-STARTPTS`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', outWav], 'trim single bgm');
+    return { loops: 1, srcDur, xfade: 0 };
+  }
+
+  const effectiveStep = Math.max(1.0, srcDur - xf);
+  const repeats = Math.min(40, Math.ceil((targetDur + xf) / effectiveStep));
+  const inputs = [];
+  for (let i = 0; i < repeats; i++) inputs.push('-i', normSrc);
+
+  const chain = [];
+  let prev = '[0:a]';
+  for (let i = 1; i < repeats; i++) {
+    const outLabel = i === repeats - 1 ? '[looped]' : `[m${i}]`;
+    chain.push(`${prev}[${i}:a]acrossfade=d=${xf.toFixed(3)}:c1=tri:c2=tri${outLabel}`);
+    prev = outLabel;
+  }
+  chain.push(`[looped]atrim=0:${targetDur.toFixed(6)},asetpts=PTS-STARTPTS[final]`);
+
+  runFF(
+    [...inputs, '-filter_complex', chain.join(';'), '-map', '[final]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', outWav],
+    `crossfade loop bgm (${repeats}x)`
+  );
+  return { loops: repeats, srcDur, xfade: xf };
 }
 
 function twoPassLoudnorm(inWav, outWav, targetI = -14.0, targetTp = -1.8, targetLra = 11.0) {
@@ -380,28 +438,78 @@ try {
   fs.writeFileSync(aConcatList, segAudFiles.map((f) => `file '${f.replace(/\\/g, '/')}'`).join('\n') + '\n', 'utf8');
   runFF(['-f', 'concat', '-safe', '0', '-i', aConcatList, '-c', 'copy', rawMasterWav], 'concat lossless master wav');
 
-  // V2.0 可选后置定制 BGM 侧链自动闪避混音（人声发声自动压低 BGM，句间气口自然抬升）
+  // V2.1 后置定制 BGM 混音：支持单曲直出 / 档位 B 无缝交叉淡化循环 (--bgm-loop) / 档位 C 多章组曲 (--bgm-map) + 人声侧链自动闪避
   let preNormWav = rawMasterWav;
-  if (flags.bgm) {
-    const bgmPath = path.resolve(flags.bgm);
-    if (!fs.existsSync(bgmPath)) die(`指定的 BGM 文件不存在: ${bgmPath}`);
+  if (flags['bgm-map'] || flags.bgm) {
     const bgmLevelDb = Number(flags['bgm-level']) || -18;
     const duckDb = Math.abs(Number(flags['bgm-duck-db']) || 14);
+    const xfadeSec = Math.max(0.5, Number(flags['bgm-xfade']) || 2.5);
     const ratio = Math.max(2, Math.min(12, +(duckDb / 2.2).toFixed(2)));
-    const fadeOutStart = Math.max(0, exactDur - 1.6).toFixed(3);
+    const fadeOutDur = Math.min(2.4, exactDur * 0.15);
+    const fadeOutStart = Math.max(0, exactDur - fadeOutDur).toFixed(3);
+    const preparedBgmWav = path.join(tmpDir, 'bgm_prepared_full.wav');
+    let bgmLogTag = '';
+
+    if (flags['bgm-map']) {
+      const mapPath = path.resolve(flags['bgm-map']);
+      if (!fs.existsSync(mapPath)) die(`指定的 BGM 章节清单不存在: ${mapPath}`);
+      const cfg = JSON.parse(fs.readFileSync(mapPath, 'utf8').replace(/^\uFEFF/, ''));
+      const chapters = Array.isArray(cfg.chapters) ? cfg.chapters : [];
+      if (!chapters.length) die(`BGM 章节清单 chapters 为空: ${mapPath}`);
+      const chXf = Math.max(0.5, Number(cfg.xfadeSec) || xfadeSec);
+      const chWavs = [];
+      for (let i = 0; i < chapters.length; i++) {
+        const ch = chapters[i];
+        const chFile = path.resolve(ch.file);
+        if (!fs.existsSync(chFile)) die(`BGM 章节音频不存在 (${ch.name || i}): ${chFile}`);
+        const spanDur = Math.max(4, Number(ch.end) - Number(ch.start) + (i < chapters.length - 1 ? chXf : 0));
+        const chOut = path.join(tmpDir, `bgm_ch_${i}.wav`);
+        buildCrossfadeLoopedBgm(chFile, spanDur, chXf, chOut, tmpDir);
+        chWavs.push(chOut);
+      }
+      if (chWavs.length === 1) {
+        fs.copyFileSync(chWavs[0], preparedBgmWav);
+      } else {
+        const inputs = [];
+        for (const w of chWavs) inputs.push('-i', w);
+        const chain = [];
+        let prev = '[0:a]';
+        for (let i = 1; i < chWavs.length; i++) {
+          const outLbl = i === chWavs.length - 1 ? '[merged]' : `[c${i}]`;
+          chain.push(`${prev}[${i}:a]acrossfade=d=${chXf.toFixed(3)}:c1=tri:c2=tri${outLbl}`);
+          prev = outLbl;
+        }
+        chain.push(`[merged]apad,atrim=0:${exactDur.toFixed(6)},asetpts=PTS-STARTPTS[final]`);
+        runFF([...inputs, '-filter_complex', chain.join(';'), '-map', '[final]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', preparedBgmWav], 'crossfade chapter bgm suite');
+      }
+      bgmLogTag = `multi-chapter suite (${chapters.length} acts, xfade=${chXf}s)`;
+    } else {
+      const bgmPath = path.resolve(flags.bgm);
+      if (!fs.existsSync(bgmPath)) die(`指定的 BGM 文件不存在: ${bgmPath}`);
+      const srcDur = probeAudioDuration(bgmPath) || exactDur;
+      const needLoop = Boolean(flags['bgm-loop']) || srcDur < exactDur - 2.0;
+      if (needLoop) {
+        const info = buildCrossfadeLoopedBgm(bgmPath, exactDur, xfadeSec, preparedBgmWav, tmpDir);
+        bgmLogTag = `${path.basename(bgmPath)} (seamless loop ${info.loops}x, xfade=${info.xfade.toFixed(1)}s)`;
+      } else {
+        runFF(['-i', bgmPath, '-af', `aresample=48000,apad,atrim=0:${exactDur.toFixed(6)},asetpts=PTS-STARTPTS`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', preparedBgmWav], 'prep single bgm');
+        bgmLogTag = `${path.basename(bgmPath)} (single exact fit)`;
+      }
+    }
+
     const mixedWav = path.join(tmpDir, 'master_bgm_mixed.wav');
     const fcBgm = [
       `[0:a]asplit=2[vox][vox_sc]`,
-      `[1:a]aresample=48000,aloop=loop=-1:size=2e+09,atrim=0:${exactDur.toFixed(6)},asetpts=PTS-STARTPTS,volume=${bgmLevelDb}dB,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.6[bgm_prep]`,
+      `[1:a]aresample=48000,atrim=0:${exactDur.toFixed(6)},asetpts=PTS-STARTPTS,volume=${bgmLevelDb}dB,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=${fadeOutDur.toFixed(3)}[bgm_prep]`,
       `[bgm_prep][vox_sc]sidechaincompress=threshold=0.025:ratio=${ratio}:attack=25:release=260:makeup=1[bgm_ducked]`,
       `[vox][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix]`,
     ].join(';');
     runFF(
-      ['-i', rawMasterWav, '-i', bgmPath, '-filter_complex', fcBgm, '-map', '[mix]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', mixedWav],
+      ['-i', rawMasterWav, '-i', preparedBgmWav, '-filter_complex', fcBgm, '-map', '[mix]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', mixedWav],
       'sidechain duck BGM mix'
     );
     preNormWav = mixedWav;
-    console.log(`[OK] 已完成定制 BGM 侧链自动闪避混音 (base=${bgmLevelDb}dB, duck≈-${duckDb}dB): ${path.basename(bgmPath)}`);
+    console.log(`[OK] 已完成定制 BGM 侧链自动闪避混音 (base=${bgmLevelDb}dB, duck≈-${duckDb}dB): ${bgmLogTag}`);
   }
 
   const normMasterWav = path.join(tmpDir, 'master_norm.wav');

@@ -29,26 +29,36 @@ description: 多要素连续讲解动画总控技能 V2.0（GSAP 3.15 + 迪士�
 
 ---
 
-## 二、标准 6 步主流程（人只守关键决策点）
+## 二、标准 6 步主流程与三档人工确认模式（人只守关键决策点）
+
+支持三种人工确认节奏（通过 `ledger.mjs init --flow <standard|express-2|express-3>` 或 `set-flow` 锁入账本）：
+
+| 流程模式 | 适用场景 | 人类停顿确认点 | 严禁跳过的底线 |
+| :--- | :--- | :--- | :--- |
+| **`express-2`（极致直通 · 2 停点）** | `≤ 3 分钟`短片或成熟复用流派 | **必留 ①** Step 2A 配方拍板 → 全自动跑完 → **必留 ②** Step 6 终版 1× 实播验收 & BGM 选曲 | 5 重技术硬门禁全绿 + `humanApproval` 诚实保留 `pending` |
+| **`express-3`（稳健直通 · 3 停点）** | `5–20 分钟`长教程或全新流派 | **必留 ①** Step 2A 配方拍板 → **加留 ③** Step 5 `seg_01` 30s 真实样片试看 → 并发直通 → **必留 ②** Step 6 终审 & BGM | 30s 首段替代抽象静帧与文字剧本，把长片返工锁死在第 1 段 |
+| **`standard`（标准 5 停点）** | 强审校商业定制片 | Step 2A 选型 → Step 2B 静帧 → Step 3 剧本 → Step 5 `seg_01` → Step 6 终审 | 全节点哈希绑签 |
 
 ```text
-① 锁时基/路线/建账 ─▶ ②A 双轨定调+对标片契约 ─▶ ②B DESIGN+代表静帧(🛑审①) ─▶ ③ 观看过程剧本+世界坐标总图(🛑审②)
-                                                                                              │
-   ⑥ 总装+定制BGM提示词/侧链混音+双4K封面+进化复盘(🛑审③) ◀─── ⑤ 分批实现+五重过程门禁 ◀─── ④ 新类型/高风险局部预演
+① 锁时基/路线/建账 ─▶ ②A 5+5矩阵+多参考拍板(🛑必留①) ─▶ ②B DESIGN+静帧 ─▶ ③ 过程剧本+世界图
+                                                                                   │
+  ⑥ 总装+封面+成片驱动BGM三档提示词/循环侧链混音(🛑必留②) ◀── ⑤ 分批实现+五重门禁(express-3 🛑加留③) ◀── ④ 按需预演
 ```
 
 ### Step 1：定输入、锁词级时基、初判制作路线与建账
-- 初始化账本：`node <skill>/scripts/ledger.mjs init <project> --mode <pure|pip>`。
+- 初始化账本：`node <skill>/scripts/ledger.mjs init <project> --mode <pure|pip> --flow <standard|express-2|express-3>`。
 - 锁死 `01_input/words.json`（0.01s 词级时间戳，修正专有名词错拆）；所有分段必须用 `loadSubtitlesFromWordsUrl('./words.json')` 生成字幕，严禁手抄硬编码。
 - 复制 `assets/fonts/` 到 `<project>/shared/fonts/`，并将 `assets/starter/`（含 `vendor/gsap/`、`gsap-director.js`、`motion-kit.js`、`tactile-kit.js`、`hybrid-stage.js`、`mech-sfx.py`）落盘至 `<project>/shared/`。
 
-### Step 2A：双轨视觉定调引擎 + 对标片契约（🛑 人工拍板点）
+### Step 2A：内容驱动「`5 + 5`」双主源选型矩阵 + 多参考交互拍板（🛑 人工拍板点）
 - 阅读 [06_设计流派词典与反默认红线.md](references/06_设计流派词典与反默认红线.md) 与 `benchmarks/INDEX.json`。
-- **双轨任选其一（不锁固定个人模板，每期自由定调）**：
-  - **轨道 A（正交三方向真代码实拍盲选）**：从 5 大正交谱系选 3 个不同大组，用本片真实内容写 `?dir=a|b|c` 调 `runtime/render.mjs --directions a,b,c --size 1920x1080 --out <project>/qa/directions.png`，嵌入可视化 Artifact 交用户盲选；
-  - **轨道 B（顶级商业 MG 工作室真参考 + 可动性筛图）**：搜寻 Oddfellows / Ordinary Folk / Ravie 等一线真实 MG 参考，调 `scripts/save_ref_image.mjs` 本地落盘并生成 `refs_board.png` + `movability_checklist.md`，淘汰拆不动的纯静态插画，交用户选定；
-  - 原 817 开源库（`match_styles.mjs` / `fetch_ref_video.mjs`）保留作为单期特殊机械/转场灵感辅库。
-- 同步从 `benchmarks/INDEX.json`（如 `opus55-ep10-60s` / `ep08-d07-v04`）选定动态对标片，明确「借鉴项」与「不借鉴项」，写入账本 `ledger.mjs set-ref`。
+- **第一铁律：先有的放矢预设 5 个导演方向（`D1`–`D5`），严禁无方向随机拼图！**
+  - 先通读本期定稿文稿的核心机制、情绪节奏与高频意象，主动推导出 **5 个彼此拉开梯度、同时又具备跨方向混搭潜力** 的视觉导演方向（`D1`–`D5`）。
+- **第二铁律：按 `D1`–`D5` 定向召回「`5 + 5`」双主源矩阵（10 格 2×5 矩阵，同时兼具两大高完成度真源）**：
+  - **上排（主源 1 · `V1`–`V5` · 817+ 线上真实视频总库）**：严格围绕 `D1`–`D5` 定向筛出 **5 个 100% 含可直下 `.mp4` 原片**的真实视频候选（主司**动态机理、运镜节奏与结构演进**，主动淘汰低质项）；
+  - **下排（主源 2 · `M1`–`M5` · 顶级商业 MG 工作室真参考）**：严格围绕 `D1`–`D5` 定向检索一线商业工作室作品（Giant Ant / Oddfellows / Ordinary Folk / BUCK / Illo / Ravie 等，**严禁每期照搬同一批旧图**），经 `scripts/save_ref_image.mjs` 本地落盘并亲眼做**可动性筛图**（主司**色彩美学、材质光影与商业美术上限**）；
+  - **第三铁律：显式设计「多参考交互配方」**：渲染带列标 `D1`–`D5` 与行标 `V1`–`V5` / `M1`–`M5` 的统一 2×5 选型矩阵板嵌入 Artifact，同时向用户提供**纵向同向直配**（如 `V1+M1`）与 **2–3 组横向跨列混搭配方**（如 `V1 机制 + M2 翻面徽章 + M3 暖光材质`），支持单选或任意多参考组合；自绘三方向 `render.mjs --directions` 仅作无外部参考时的兜底。
+- **拍板后动作（硬门禁：未获拍板严禁提前下载原片）**：收到拍板后，对选中的主源 1 原片立即运行 `scripts/fetch_ref_video.mjs` 下载 `.mp4` 做 24 格接触表 + 节拍 + 运动热力图物理拆解，并将多参考职责分工（谁管动态/谁管材质/谁管局部机制/不借鉴项）写入 `ledger.mjs set-ref` 与 `DESIGN.md`。
 
 ### Step 2B：落盘 `DESIGN.md` + 真可动代表静帧（🛑 人工审阅点 ①）
 - 按 [DESIGN.template.md](assets/templates/DESIGN.template.md) 写清画幅帧率（草稿 30fps / 终版推荐 60fps）、对标片契约、Tier 3 风格偏好、色板与 `>=22px` 大字阶梯、器物清单；
@@ -73,10 +83,14 @@ description: 多要素连续讲解动画总控技能 V2.0（GSAP 3.15 + 迪士�
   5. **广播级 9 项技术 QA**：`runtime/inspect.mjs qa segments/seg_XX/out.mp4 --out segments/seg_XX/qa/tech --expect-size 1920x1080 --expect-fps <30|60> --expect-duration <DUR> --audio required`。
 - 总控运行 `ledger.mjs record-qa` 核验全部哈希入账，并运行 `ledger.mjs record-review` 登记抽帧复核（诚实保持 `continuous1xPlayback: "not-assessed"`）；失败自动触发外科手术返修工单（3 次熔断回退方案层）。
 
-### Step 6：总装锁画 + 定制 BGM 导演提示词 / 侧链混音 + 双 4K 封面 + 进化复盘（🛑 人工审阅点 ③）
+### Step 6：总装锁画 + 成片驱动三档 BGM 提示词与无缝循环侧链混音 + 双 4K 封面 + 进化复盘（🛑 必留确认点 ②）
 - 总控一键总装：`node <skill>/scripts/assemble.mjs --project <project>`（自动探测 60fps/30fps、零 AAC 漂移、接缝接触表 `seams_sheet.png`、两遍 `-14.0 LUFS`、Master SRT、9/9 QA）。
-- **后置定制配乐闭环**：锁画后运行 `node <skill>/scripts/gen_bgm_prompt.mjs --project <project>` 自动产出 `out/<slug>_bgm_prompt.md`；拿到定制 `01_input/bgm.wav` 后，运行 `assemble.mjs --project <project> --bgm <project>/01_input/bgm.wav --bgm-duck-db -14` 一键完成人声侧链自动闪避终混！
-- 输出横/竖双 4K 封面（`runtime/cover.mjs --guides`），交付人类 1× 实看实听锁画。
+- **Step 6.5 成片驱动 BGM 提示词与循环侧链终混（深度适配单次 ≤ 3:00 精确到秒 + 可循环 AI 音乐模型）**：
+  - 锁画后自动运行 `node <skill>/scripts/gen_bgm_prompt.mjs --project <project>`，脚本自动读取**已生成成片的 `ffprobe` 精确时长 `T`、`DESIGN.md` 视觉配色/质感、`words.json` 真实语速、`stillness.json` 动效活跃度**，并内置**版权词防撞净化**（杜绝歌手/歌名引用、去抽象乐理黑话），按 `T` 自动三档路由产出 `out/<slug>_bgm_prompt.md`：
+    - **档位 A（`T ≤ 175s` 短片直出）**：精确到秒 `min(180, ceil(T)+3)` 一曲到底 + 3–4 段自然语言情绪推进；
+    - **档位 B（`175s < T ≤ 600s` 中长片单轨循环）**：生成对齐 BPM 整数小节（约 `2:00`）、首尾呼应无缝可循环提示词，拿到音频后用 `assemble.mjs --bgm <bgm> --bgm-loop --bgm-xfade 2.5` 做 2.5s 平滑交叉淡化平铺全片 + 人声侧链闪避；
+    - **档位 C（`T > 600s` 10–20 分钟超长教程多章组曲）**：自动拆分为 3 首同 BPM 同音色基底 ~`2:00` 能量分层循环曲并生成 `bgm_chapters.json`，用 `assemble.mjs --bgm-map <chapters.json>` 跨章 3s 交叉淡化无缝拼接 + 人声侧链终混！
+- 输出横/竖双 4K 封面（`runtime/cover.mjs --guides`），交付人类 1× 实看实听与试听选曲后锁画。
 - 交付后按 [postmortem.template.md](assets/templates/postmortem.template.md) 做四类返工归因；对用户 1× 认可的高质量片段，运行 `scripts/register_benchmark.mjs` 沉淀进 `benchmarks/INDEX.json`。
 
 ---
@@ -89,7 +103,8 @@ description: 多要素连续讲解动画总控技能 V2.0（GSAP 3.15 + 迪士�
 node "$S_HYB/save_ref_image.mjs" --out <project>/02_design/refs --item "ref01|名称|URL或路径|备注"
 node "$S_HYB/prep_aigc_clip.mjs" --in <clip.mp4> --out <project>/01_input/aigc/hook_01 --fps 60 --size 1920x1080
 node "$S_HYB/audit-storyboard.mjs" --storyboard <project>/02_design/storyboard.md --words <project>/01_input/words.json --require-alignment
-node "$S_HYB/ledger.mjs" init <project> --mode pure
+node "$S_HYB/ledger.mjs" init <project> --mode pure --flow express-2
+node "$S_HYB/ledger.mjs" set-flow <project> --flow <standard|express-2|express-3> --note "<授权说明>"
 node "$S_HYB/ledger.mjs" set-ref <project> --source <trackA|trackB|catalog> --ref "<ID>" --genes "<基因1;基因2;基因3>"
 node "$S_HYB/ledger.mjs" record-qa <project> --seg seg_01 --determinism <det.json> --stillness <still.json> --tech <tech.json> --process <proc.json>
 node "$S_HYB/ledger.mjs" record-review <project> --seg seg_01 --sheet <sheet.png> --notes "<抽帧观察>"
@@ -105,9 +120,9 @@ node "$S_HYB/runtime/render.mjs" <seg> --out <seg>/out.mp4 --size 1920x1080 --fp
 node "$S_HYB/runtime/stillness.mjs" --video <seg>/out.mp4 --out <seg>/qa/stillness --benchmark opus55-ep10-60s
 node "$S_HYB/runtime/inspect.mjs" qa <seg>/out.mp4 --out <seg>/qa/tech --expect-size 1920x1080 --expect-fps 60 --expect-duration <DUR> --audio required
 
-# 3. 精确总装、定制 BGM 导演提示词、侧链终混、双 4K 封面与对标库沉淀
-node "$S_HYB/assemble.mjs" --project <project> [--bgm <project>/01_input/bgm.wav --bgm-duck-db -14]
-node "$S_HYB/gen_bgm_prompt.mjs" --project <project> --bpm 104
+# 3. 精确总装、成片驱动三档 BGM 提示词、无缝循环/多章侧链终混、双 4K 封面与对标库沉淀
+node "$S_HYB/assemble.mjs" --project <project> [--bgm <bgm.wav> --bgm-loop --bgm-xfade 2.5 | --bgm-map <chapters.json>] [--bgm-duck-db -14]
+node "$S_HYB/gen_bgm_prompt.mjs" --project <project>
 node "$S_HYB/runtime/cover.mjs" <project>/cover.html --out <project>/out --name <slug> --guides
 node "$S_HYB/register_benchmark.mjs" --id <id> --title "<标题>" --stillness <stillness.json> --borrow "<项1;项2>"
 ```

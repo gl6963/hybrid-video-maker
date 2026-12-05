@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "End-to-end decoupled Agent Skills suite V2.0 for factual spoken-word scriptwriting, word-level forced alignment, and director-governed GSAP 3.15 + SVG/Three.js/Canvas/AIGC explainer video production.",
-    "version": "2.0.0"
+    "version": "2.1.0"
   },
   "plugins": [
     {
       "name": "hybrid-video-maker",
       "source": "./",
       "description": "Upstream crisp-script-vo + downstream hybrid-code-video V2.0 with GSAP 3.15 deterministic choreography, Disney 12 Principles, tactile materiality, WeakMap process audit, 3-state honest QA ledger, 60fps rendering, and post-lock BGM sidechain mixing.",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "strict": false,
       "skills": [
         "./skills/crisp-script-vo",

@@ -2,6 +2,21 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [2.1.0] - 2026-12-05
+
+### Added
+- **Content-Driven `5 + 5` Dual-Primary Selection Matrix (`SKILL.md` + `references/06_设计流派词典与反默认红线.md`)**: Replaced random reference pairing with content-derived `D1`–`D5` direction presets → targeted `V1`–`V5` (817+ online direct-MP4 catalog) × `M1`–`M5` (commercial MG styleframes with movability screening) + explicit vertical & horizontal multi-reference interaction recipes.
+- **Three-Tier Human Confirmation Flow Governance (`scripts/ledger.mjs`)**: Added `--flow <standard|express-2|express-3>` and `set-flow` command:
+  - `express-2` (2 mandatory human checkpoints: Step 2A recipe lock + Step 6 final 1× watch/listen `picture-lock`, while still hard-enforcing all 5 technical QA gates);
+  - `express-3` (3 mandatory checkpoints for 5–20 min long tutorials: adds Step 5 `seg_01` 30s pilot sign-off);
+  - `standard` (full 5-checkpoint commercial review).
+- **Post-Render 3-Tier Adaptive AI Music BGM Prompt Engine (`scripts/gen_bgm_prompt.mjs`)**: Automatically inspects the finished master video's `ffprobe` duration `T`, `DESIGN.md` visual sonic profile, `words.json` real speech WPM, and `stillness.json` motion vitality, with built-in copyright artist/song sanitizer and 3 automatic duration tiers (≤180s single-generation model limit):
+  - **Tier A (`T ≤ 175s`)**: Exact-to-the-second (`T + 3s`) natural Chinese prompt with 3–4 emotional progression arcs;
+  - **Tier B (`175s < T ≤ 600s`)**: BPM bar-aligned ~2:00 seamless-loop prompt;
+  - **Tier C (`T > 600s`)**: 3-act same-BPM/same-timbre seamless-loop suite (`Loop A/B/C`) + auto-generated `*_bgm_chapters.json` manifest.
+- **Seamless Crossfade Loop & Multi-Chapter BGM Mastering (`scripts/assemble.mjs`)**: Added `--bgm-loop`, `--bgm-xfade <sec>`, and `--bgm-map <chapters.json>` using FFmpeg triangular equal-power `acrossfade` chains (eliminating harsh `aloop` jump cuts) before vocal sidechain ducking and two-pass `-14.0 LUFS` mastering.
+- **Automated Test Suite G (`tests/level1-engineering.test.mjs`)**: Expanded Level-1 engineering tests to **26/26 PASS** covering `express-2`/`express-3` gates, 3-tier BGM routing, chapter manifest generation, and copyright reference sanitization.
+
 ## [2.0.0] - 2026-12-05
 
 ### Added
