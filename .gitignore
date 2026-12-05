@@ -26,6 +26,9 @@ venv/
 out/
 qa/
 
+# Large CJK OTF binaries (keep repo lean; see skills/hybrid-code-video/assets/fonts/README.md)
+skills/hybrid-code-video/assets/fonts/*.otf
+
 # OS & editor files
 .DS_Store
 Thumbs.db

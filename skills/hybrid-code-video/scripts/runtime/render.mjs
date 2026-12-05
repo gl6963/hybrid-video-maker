@@ -94,7 +94,7 @@ async function textCheck() {
   if (!(await page.evaluate(() => !!window.__msrText))) die('the text hook did not load in the page');
   const dur = +(opt.duration || await page.evaluate(() => window.DUR));
   if (!(dur > 0)) die('window.DUR is missing; pass --duration');
-  const safe = safeZone(), BLEED = 0.12 * H, TINY = 0.016 * H;
+  const safe = safeZone(), BLEED = 0.12 * H, TINY = 0.0204 * H; // V2.0: 1080p >= 22px hard floor
   const area = b => Math.max(0, b.x1 - b.x0) * Math.max(0, b.y1 - b.y0);
   const inter = (a, b) => ({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
   const frame = { x0: 0, y0: 0, x1: W, y1: H };
@@ -281,7 +281,7 @@ async function determinism() {
     }, [a[i].toString('base64'), b[i].toString('base64')]);
     if (d > 0.0005) bad.push(`${ts[i]}s (${(d * 100).toFixed(2)}% pixels differ)`);
   }
-  const entryPath = target.entry ? path.resolve(target.entry) : null;
+  const entryPath = path.resolve(target.entry || target.file || path.join(target.root, 'index.html'));
   const entryHash = entryPath && fs.existsSync(entryPath)
     ? crypto.createHash('sha256').update(fs.readFileSync(entryPath)).digest('hex').slice(0, 16)
     : null;

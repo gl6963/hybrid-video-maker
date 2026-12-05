@@ -236,6 +236,13 @@ export function scoreStillness({area, fps = 30, comp = null, cuts = null, allowe
   if (composition) { reasons.push(...composition.reasons); review.push(...composition.review); }
   const cutScore = Array.isArray(cuts) ? scoreCuts(cuts, allowedCuts, fps, g) : null;
   if (cutScore) reasons.push(...cutScore.reasons);
+  // V2.0 Tier 2 动静反差诊断：检测“低静止率 + 低爆发峰值”匀速微动刷绿嫌疑
+  const sortedArea = area.slice(1).sort((a, b) => a - b);
+  const burstP95Pct = sortedArea.length ? sortedArea[Math.min(sortedArea.length - 1, Math.floor(sortedArea.length * 0.95))] : 0;
+  const burstMaxPct = sortedArea.length ? sortedArea[sortedArea.length - 1] : 0;
+  if (ratio < 0.08 && burstP95Pct < 12) {
+    review.push(`[Tier 2 动静反差诊断] 逐帧静止仅 ${(ratio * 100).toFixed(1)}% 但 p95 峰值仅 ${burstP95Pct.toFixed(1)}%，疑似靠匀速微动/飘尘刷低静止率，缺少“爆发-停稳”脉冲张力。`);
+  }
   return {
     status: reasons.length ? '未通过' : '通过',
     judgment: 'hard-gate',
@@ -243,6 +250,7 @@ export function scoreStillness({area, fps = 30, comp = null, cuts = null, allowe
     review,
     measured: {
       ratio: round(ratio, 4), longestSec: round(longest), countedFrames: counted, exemptFrames: area.length - 1 - counted,
+      burstP95Pct: round(burstP95Pct, 2), burstMaxPct: round(burstMaxPct, 2),
       stillRuns: runs.filter(r => r.duration >= 0.5), exemptWindows: windows.map(w => ({t0: w.t0, t1: w.t1})),
       method: `${fps}fps 取样，${g.width}×${g.height} 灰度，像素差 >${g.pixelDelta}/255，变化面积 <${g.stillAreaPct}% 记为几乎不动`,
       composition: composition ? composition.measured : null,

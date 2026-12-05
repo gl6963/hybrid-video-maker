@@ -69,12 +69,23 @@ const MIME = {
 // mounts: { '/__msr/': '/abs/dir' } serve extra folders (tool assets, shared samples) next to the project root
 export function serve(root, mounts = {}) {
   root = path.resolve(root);
+  const effectiveMounts = { ...mounts };
+  // V2.0: 当以 segments/seg_XX 为根启动时，自动挂载上两级项目的 shared/、01_input/、02_design/，让 ../../shared/ 与 ../../01_input/ 零 404 直通
+  if (path.basename(path.dirname(root)).toLowerCase() === 'segments') {
+    const projRoot = path.resolve(root, '..', '..');
+    for (const sub of ['shared', '01_input', '02_design']) {
+      const subDir = path.join(projRoot, sub);
+      if (fs.existsSync(subDir) && !effectiveMounts[`/${sub}/`]) {
+        effectiveMounts[`/${sub}/`] = subDir;
+      }
+    }
+  }
   return new Promise(resolve => {
     const server = http.createServer((req, res) => {
       let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       if (p.endsWith('/')) p += 'index.html';
       let base = root, rel = p;
-      for (const [prefix, dir] of Object.entries(mounts)) if (p.startsWith(prefix)) { base = path.resolve(dir); rel = '/' + p.slice(prefix.length); break; }
+      for (const [prefix, dir] of Object.entries(effectiveMounts)) if (p.startsWith(prefix)) { base = path.resolve(dir); rel = '/' + p.slice(prefix.length); break; }
       const file = path.resolve(base, '.' + rel);
       if (!file.startsWith(base) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });

@@ -77,9 +77,14 @@ function parseStoryboardSegments(mdPath) {
     const end = i + 1 < matches.length ? matches[i + 1].index : raw.length;
     const body = raw.slice(start, end).trim();
     const riskMatch = body.match(/risk:\s*(true|false)/i);
+    const noveltyMatch = body.match(/(?:novelty|风险分级)\*{0,2}\s*[：:]\s*`?(reusable|new_type|high_risk)`?/i);
+    const routeMatch = body.match(/(?:制作路线|route)\*{0,2}\s*[：:]\s*`?([^`\n|]+)`?/i);
+    const novelty = noveltyMatch ? noveltyMatch[1].toLowerCase() : (riskMatch && riskMatch[1].toLowerCase() === 'true' ? 'high_risk' : 'reusable');
     segments[id] = {
       sectionHash: sha256Text(body),
-      risk: riskMatch ? riskMatch[1].toLowerCase() === 'true' : false,
+      risk: novelty === 'high_risk' || (riskMatch ? riskMatch[1].toLowerCase() === 'true' : false),
+      novelty,
+      route: routeMatch ? routeMatch[1].trim() : 'mg',
     };
   }
   return { fullHash, headerHash, segments };
@@ -166,6 +171,8 @@ function syncProject(proj, state) {
     state.segments[segId] = {
       ...prev,
       risk: info.risk,
+      novelty: info.novelty || prev.novelty || 'reusable',
+      route: info.route || prev.route || 'mg',
       sectionHash: info.sectionHash,
       effectiveInputHash,
       entryHash,
@@ -173,6 +180,12 @@ function syncProject(proj, state) {
       videoHash,
       qaCurrent: qaValid,
       approvalCurrent: appValid,
+      verification: {
+        technical: qaValid ? (prev.qa?.allPassed ? 'passed' : 'failed') : (prev.qa ? 'stale' : 'not-run'),
+        agentReview: (prev.agentReview && prev.agentReview.boundVideoHash === videoHash && videoHash) ? 'inspected-stills-only' : 'not-assessed',
+        continuous1xPlayback: 'not-assessed',
+        humanApproval: appValid ? 'confirmed' : (prev.approval ? 'stale' : 'pending'),
+      },
       status,
     };
   }
@@ -191,10 +204,11 @@ if (cmd === 'init') {
     fs.mkdirSync(path.join(proj, d), { recursive: true });
   }
   const initData = {
-    schemaVersion: '1.2',
+    schemaVersion: '2.0',
     mode: flags.mode || 'pure',
     createdAt: new Date().toISOString(),
     refSelection: null,
+    benchmarkContract: null,
     approvals: {},
     segments: {},
   };
@@ -243,7 +257,8 @@ if (cmd === 'sync' || cmd === 'status') {
   if (!segIds.length) console.log('分段列表      : 尚未在 storyboard.md 中声明 ## seg_XX');
   for (const id of segIds) {
     const s = state.segments[id];
-    console.log(`  - ${id}: status=${s.status} | inHash=${s.effectiveInputHash} | vidHash=${s.videoHash || '无'} | risk=${s.risk}`);
+    const v = s.verification || {};
+    console.log(`  - ${id}: status=${s.status} | route=${s.route || 'mg'} | novelty=${s.novelty || 'reusable'} | tech=${v.technical || '?'} | agent=${v.agentReview || '?'} | human=${v.humanApproval || '?'} | vidHash=${s.videoHash || '无'}`);
   }
   process.exit(0);
 }
@@ -344,12 +359,36 @@ if (cmd === 'record-qa') {
     techPass = flags.tech === 'pass';
   }
 
+  // 4. Optional V2.0 Process & Craft Audit report (Tier 1 hard gate + Tier 2 diagnostics)
+  let processPass = true;
+  let processReportMeta = null;
+  if (flags.process) {
+    const procRep = readJsonReport('process', flags.process);
+    if (procRep) {
+      const pj = procRep.data;
+      if (!pj.entryHash || pj.entryHash !== s.entryHash) {
+        errors.push(`process-audit 报告 entryHash (${pj.entryHash || '缺失'}) 与当前 ${segId}/index.html (${s.entryHash || '缺失'}) 不一致，请重跑 audit-process.mjs`);
+      } else {
+        processPass = pj.passed === true;
+        processReportMeta = {
+          file: procRep.path,
+          entryHash: pj.entryHash,
+          passed: processPass,
+          hardFailures: pj.tier1HardGates?.failureCount ?? 0,
+          tier2Diagnostics: pj.tier2Diagnostics?.count ?? 0,
+          provenanceVerified: Boolean(pj.metrics?.provenanceVerified),
+          visualAcceptance: 'not-assessed',
+        };
+      }
+    }
+  }
+
   if (errors.length) {
     console.error(`[ledger] 拒绝登记 ${segId} QA（信任链校验失败）:\n  - ${errors.join('\n  - ')}`);
     process.exit(1);
   }
 
-  const allPassed = detPass && stillnessPass && techPass;
+  const allPassed = detPass && stillnessPass && techPass && processPass;
 
   let repairTicketMeta = null;
   if (!allPassed) {
@@ -386,6 +425,9 @@ if (cmd === 'record-qa') {
     stillnessSummary,
     tech: techPass,
     techReport: techReportMeta,
+    process: processPass,
+    processReport: processReportMeta,
+    visualAcceptance: 'not-assessed',
     allPassed,
     repairTicket: repairTicketMeta,
   };
@@ -401,9 +443,36 @@ if (cmd === 'record-qa') {
   process.exit(allPassed ? 0 : (repairTicketMeta?.circuitBreakerTripped ? 3 : 2));
 }
 
+if (cmd === 'record-review') {
+  const segId = flags.seg;
+  const notes = String(flags.notes || '').trim();
+  if (!segId || !state.segments[segId] || !notes) {
+    console.error('用法: node ledger.mjs record-review <project> --seg seg_01 --notes "<抽帧与去标签盲审观察>" [--sheet <sheet.png>]');
+    process.exit(1);
+  }
+  const s = state.segments[segId];
+  s.agentReview = {
+    recordedAt: new Date().toISOString(),
+    boundVideoHash: s.videoHash,
+    sheet: flags.sheet ? path.resolve(flags.sheet) : null,
+    notes,
+    scope: 'stills-and-contact-sheet-only',
+    continuous1xPlayback: 'not-assessed',
+    visualAcceptance: 'not-assessed',
+  };
+  syncProject(proj, state);
+  saveLedger(proj, state);
+  console.log(`[ledger] 已登记 ${segId} Agent 抽帧复核（诚实标注: continuous1xPlayback=not-assessed, visualAcceptance=not-assessed）`);
+  process.exit(0);
+}
+
 if (cmd === 'approve') {
   const target = flags.target;
   const note = String(flags.note || '').trim();
+  if (String(flags.actor || '').toLowerCase() === 'agent') {
+    console.error('[ledger] 🛑 拒绝越权代签：approve 仅记录真实人类确认，严禁 Agent 代签人类审看/采用结论！');
+    process.exit(2);
+  }
   if (!target || !note) {
     console.error('用法: node ledger.mjs approve <project> --target <design|storyboard|seg_XX|picture-lock> --note "<真实用户确认原话>"');
     process.exit(1);

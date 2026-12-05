@@ -9,7 +9,8 @@
 //
 // 用法:
 //   node assemble.mjs --project <project_dir> [--out <out/master.mp4>] [--srt <out/master.srt>]
-//                     [--segments seg_01,seg_02,...] [--fps 30] [--crf 16] [--preset fast]
+//                     [--segments seg_01,seg_02,...] [--fps 30|60] [--crf 16] [--preset fast]
+//                     [--bgm <01_input/bgm.wav>] [--bgm-level -18] [--bgm-duck-db -14]
 //                     [--allow-unverified] [--skip-qa]
 
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSPECT_SCRIPT = path.join(__dirname, 'runtime', 'inspect.mjs');
 
 function parseArgs(argv) {
-  const f = { fps: 30, crf: 16, preset: 'fast', 'allow-unverified': false, 'skip-qa': false };
+  const f = { fps: null, crf: 16, preset: 'fast', 'bgm-level': -18, 'bgm-duck-db': -14, 'allow-unverified': false, 'skip-qa': false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--') && argv[i + 1] && !argv[i + 1].startsWith('--')) {
@@ -379,8 +380,32 @@ try {
   fs.writeFileSync(aConcatList, segAudFiles.map((f) => `file '${f.replace(/\\/g, '/')}'`).join('\n') + '\n', 'utf8');
   runFF(['-f', 'concat', '-safe', '0', '-i', aConcatList, '-c', 'copy', rawMasterWav], 'concat lossless master wav');
 
+  // V2.0 可选后置定制 BGM 侧链自动闪避混音（人声发声自动压低 BGM，句间气口自然抬升）
+  let preNormWav = rawMasterWav;
+  if (flags.bgm) {
+    const bgmPath = path.resolve(flags.bgm);
+    if (!fs.existsSync(bgmPath)) die(`指定的 BGM 文件不存在: ${bgmPath}`);
+    const bgmLevelDb = Number(flags['bgm-level']) || -18;
+    const duckDb = Math.abs(Number(flags['bgm-duck-db']) || 14);
+    const ratio = Math.max(2, Math.min(12, +(duckDb / 2.2).toFixed(2)));
+    const fadeOutStart = Math.max(0, exactDur - 1.6).toFixed(3);
+    const mixedWav = path.join(tmpDir, 'master_bgm_mixed.wav');
+    const fcBgm = [
+      `[0:a]asplit=2[vox][vox_sc]`,
+      `[1:a]aresample=48000,aloop=loop=-1:size=2e+09,atrim=0:${exactDur.toFixed(6)},asetpts=PTS-STARTPTS,volume=${bgmLevelDb}dB,afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.6[bgm_prep]`,
+      `[bgm_prep][vox_sc]sidechaincompress=threshold=0.025:ratio=${ratio}:attack=25:release=260:makeup=1[bgm_ducked]`,
+      `[vox][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix]`,
+    ].join(';');
+    runFF(
+      ['-i', rawMasterWav, '-i', bgmPath, '-filter_complex', fcBgm, '-map', '[mix]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', mixedWav],
+      'sidechain duck BGM mix'
+    );
+    preNormWav = mixedWav;
+    console.log(`[OK] 已完成定制 BGM 侧链自动闪避混音 (base=${bgmLevelDb}dB, duck≈-${duckDb}dB): ${path.basename(bgmPath)}`);
+  }
+
   const normMasterWav = path.join(tmpDir, 'master_norm.wav');
-  twoPassLoudnorm(rawMasterWav, normMasterWav, -14.0, -1.8, 11.0);
+  twoPassLoudnorm(preNormWav, normMasterWav, -14.0, -1.8, 11.0);
   console.log('[OK] 全片音频两遍精确响度 (-14.0 LUFS / <= -1.8 dBTP) 完成');
 
   // 3. Concatenate video streams cleanly with exact frame count & mux exact-trimmed AAC audio (zero -c:v copy deadlock!)

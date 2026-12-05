@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 2,
+  "description": "结构化对标片库（Benchmark Clip Library）：把抽象的“高级感/灵动感”转化为可追溯的具体片段、借鉴项、不借鉴项与量化运动基线。",
+  "updatedAt": "2026-12-05",
+  "benchmarks": [
+    {
+      "id": "opus55-ep10-60s",
+      "title": "桌子的频道 · 第十期《Claude 防封指南》前 60 秒（Opus 5.5 实产标杆）",
+      "fps": 60,
+      "resolution": "1280x720",
+      "rangeSec": [0, 60],
+      "stillnessProfileId": "opus55-ep10-60s",
+      "metrics": {
+        "stillRatio": 0.29,
+        "longestStillSec": 1.033,
+        "compositionHoldShare": 0,
+        "longestCompHoldSec": 2.0,
+        "hardCuts": 0,
+        "metaphorCountPerMin": 14
+      },
+      "borrow": [
+        "极端动静反差（Snappy Burst + Clean Hold）：0.25–0.45s 爆发过冲 + 0.4–1.0s 干净读字/笑点停稳",
+        "60fps 丝滑过冲与刹停歪身回正手感",
+        "同物变形魔术（封条擦写成目录→飞起变章标；32张红帖波浪3D翻面成吊牌→聚拢挂地摊）",
+        "高密度实体触感材质（暖宣纸/撕纸边/胶带角/红印章/吊牌）+ ±2°–6° 手工微倾角",
+        "10–40 对象错峰群体编排（合围/滚屏/波浪翻牌/聚拢）与高频微幽默反馈",
+        "四轨多模态精插 3–4s AI 视频爆点与可选常驻反应式情绪挂件"
+      ],
+      "doNotBorrow": [
+        "原片具体胖橘猫 IP 造型与频道片头素材",
+        "原片《Claude 防封》具体台词、题材与绝对秒点",
+        "原片特定色调搭配（单期应按自身选题通过 Step 2A 双轨定调）"
+      ]
+    },
+    {
+      "id": "ep08-d07-v04",
+      "title": "第 08 期 D07 v04（平面连续 MG 与因果响应基准）",
+      "fps": 30,
+      "resolution": "1920x1080",
+      "rangeSec": [0, 25.87],
+      "stillnessProfileId": "ep08-d07-v04",
+      "metrics": {
+        "stillRatio": 0.1884,
+        "longestStillSec": 1.1,
+        "compositionHoldShare": 0,
+        "longestCompHoldSec": 1.4,
+        "hardCuts": 0
+      },
+      "borrow": [
+        "镜头前段起步果断（26% 处 2.4x 峰速）、后段长收尾的职责曲线",
+        "主体接触触发后，底座/附属件晚 3/5/7 帧（@60fps）滞后受力与余摆",
+        "固定取景下靠主体大动作推进构图变化（0% 构图长静止）",
+        "阅读窗口停稳与下一动作交叠回接"
+      ],
+      "doNotBorrow": [
+        "原片具体配色、物体造型与叙事内容"
+      ]
+    },
+    {
+      "id": "ep05-d03-b-v4",
+      "title": "第 05 期 D03 样片 B v4（蓄力预备与碰撞重量感基准）",
+      "fps": 30,
+      "resolution": "1920x1080",
+      "rangeSec": [0, 14.37],
+      "stillnessProfileId": "ep05-d03-b-v4",
+      "metrics": {
+        "stillRatio": 0.3116,
+        "longestStillSec": 1.5,
+        "compositionHoldShare": 0,
+        "longestCompHoldSec": 2.0,
+        "hardCuts": 0
+      },
+      "borrow": [
+        "预备压缩（0.14s）→ 弹射释放 → 接触压缩 9% / 回弹 -2.5% → 附属件晚 3/7 帧跟进",
+        "物体跨态变形与重力落体分量感"
+      ],
+      "doNotBorrow": [
+        "原片具体方块变电脑题材与绝对坐标"
+      ]
+    }
+  ]
+}

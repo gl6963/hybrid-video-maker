@@ -44,14 +44,18 @@ function probe(v) {
   return { dur: +j.format.duration, w: vs.width, h: vs.height, fps: b ? a / b : 0, frames: +(vs.nb_read_packets || vs.nb_frames || 0), audio: j.streams.some(s => s.codec_type === 'audio') };
 }
 // run ffmpeg and insist the output file really exists and is non-empty
-function ffOut(argv, file) {
+function ffOut(argv, file, { allowFail = false } = {}) {
   try { fs.rmSync(file, { force: true }); } catch {}
   const r = spawnSync('ffmpeg', ['-nostdin', '-hide_banner', '-v', 'error', '-y', ...argv, file], { encoding: 'utf8', windowsHide: true });
-  if (r.status !== 0 || !fs.existsSync(file) || fs.statSync(file).size === 0) die(`ffmpeg produced no ${path.basename(file)}${r.stderr ? ': ' + r.stderr.trim().split('\n').pop() : ''}`);
+  const ok = r.status === 0 && fs.existsSync(file) && fs.statSync(file).size > 0;
+  if (!ok) {
+    if (allowFail) return null;
+    die(`ffmpeg produced no ${path.basename(file)}${r.stderr ? ': ' + r.stderr.trim().split('\n').pop() : ''}`);
+  }
   return file;
 }
 const inRange = (t, label) => { if (!(t >= 0 && t < info.dur)) die(`${label} ${t}s is outside the video (0–${info.dur.toFixed(2)}s)`); return t; };
-const drawtextSpec = (() => {
+let drawtextUsable = (() => {
   const winFont = process.platform === 'win32'
     ? ['C:/Windows/Fonts/consola.ttf', 'C:/Windows/Fonts/arial.ttf'].find(p => fs.existsSync(p))
     : null;
@@ -60,17 +64,29 @@ const drawtextSpec = (() => {
   const test = spawnSync('ffmpeg', ['-nostdin', '-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=64x36:d=0.04', '-vf', expr, '-frames:v', '1', '-f', 'null', '-'], { encoding: 'utf8', windowsHide: true });
   return test.status === 0 ? `,${expr}` : '';
 })();
-const hasDrawtext = Boolean(drawtextSpec);
-const stamp = drawtextSpec;
+const hasDrawtext = Boolean(drawtextUsable);
+
+function ffOutWithStampFallback(buildArgs, file) {
+  if (drawtextUsable) {
+    const out = ffOut(buildArgs(drawtextUsable), file, { allowFail: true });
+    if (out) return out;
+    // Windows Gyan.FFmpeg 9.1 drawtext/libfontconfig multi-frame crash fallback
+    drawtextUsable = '';
+  }
+  return ffOut(buildArgs(''), file);
+}
 
 function makeSheet(file, cells, width) {
   const cols = cells <= 12 ? 4 : cells <= 20 ? 5 : 6, rows = Math.ceil(cells / cols);
-  ffOut(['-i', video, '-vf', `fps=${cells}/${info.dur},scale=${width}:-2${stamp},tile=${cols}x${rows}:padding=4:color=0x111111`, '-frames:v', '1'], file);
+  ffOutWithStampFallback(
+    (st) => ['-i', video, '-vf', `fps=${cells}/${info.dur},scale=${width}:-2${st},tile=${cols}x${rows}:padding=4:color=0x111111`, '-frames:v', '1'],
+    file
+  );
   return { cols, rows, step: info.dur / cells };
 }
 async function sheet() {
   const file = `${outPrefix}-sheet.png`, s = makeSheet(file, +(opt.cells || 24), +(opt.width || 320));
-  console.log(`${file}  (${s.cols}×${s.rows}, one cell every ${s.step.toFixed(2)}s${hasDrawtext ? ', timestamps burned in' : ''})`);
+  console.log(`${file}  (${s.cols}×${s.rows}, one cell every ${s.step.toFixed(2)}s${drawtextUsable ? ', timestamps burned in' : ', clean grid'})`);
 }
 async function phone() {
   const file = `${outPrefix}-phone.png`;
@@ -80,7 +96,10 @@ async function phone() {
 // n frames, every `step`-th one, starting at `from` seconds
 function stripTile(from, n, step, file, width = 320) {
   const cols = Math.min(n, n > 12 ? 5 : 6), rows = Math.ceil(n / cols), pick = step > 1 ? `select='not(mod(n\\,${step}))',` : '';
-  ffOut(['-ss', String(from), '-i', video, '-vf', `${pick}scale=${width}:-2${stamp},tile=${cols}x${rows}:padding=4:color=0x111111`, '-frames:v', '1'], file);
+  ffOutWithStampFallback(
+    (st) => ['-ss', String(from), '-i', video, '-vf', `${pick}scale=${width}:-2${st},tile=${cols}x${rows}:padding=4:color=0x111111`, '-frames:v', '1'],
+    file
+  );
   return file;
 }
 async function strip() {

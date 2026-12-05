@@ -2,10 +2,10 @@
 
 [![Agent Skills](https://img.shields.io/badge/Agent_Skills-Standard-blue)](https://agentskills.io)
 [![Skills](https://img.shields.io/badge/Skills-2_Decoupled_Modules-brightgreen)](#repository-structure)
-[![Version](https://img.shields.io/badge/version-1.3.2-informational)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.0.0-informational)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-一套解耦的上下游 **Agent Skills** 生产套件，覆盖从**「选题调研 → 去 AI 味干货口播定稿 → 0.01s 词级强制对齐」**到**「多要素代码动画（HTML/CSS + SVG 可动机构 + Three.js 局部真 3D + Canvas 粒子）→ 双硬门禁质检 → 精确帧数总装与双 4K 封面交付」**的完整端到端视频工程流水线。
+一套解耦的上下游 **Agent Skills V2.0** 生产套件，覆盖从**「选题调研 → 去 AI 味干货口播定稿 → 0.01s 词级强制对齐」**到**「上层导演治理（观看过程 / `events.json` / 双轨定调 / 对标片契约 / 三层规则分级 / `WeakMap` 过程审计 / 三态诚实账本）× 下层多要素确定性执行（离线 GSAP 3.15 + 迪士尼十二原则 + SVG/Three.js/Canvas 触感材质 + `POOL_3_AIGC` 帧序列）→ `60fps` 精确帧数总装、后置定制 BGM 导演提示词与侧链混音交付」**的完整端到端视频工程流水线。
 
 ---
 
@@ -41,7 +41,7 @@ flowchart LR
 | 技能 | 角色 | 核心能力与工程亮点 |
 | :--- | :--- | :--- |
 | **[`crisp-script-vo`](./skills/crisp-script-vo/SKILL.md)** | 上游内容与时基封装总控 | 事实核验先于成稿、零分镜标签纯净提词稿、零依赖 `lint_script.mjs`（检 AI 腔 / 报幕垫话 / 未翻译黑话 `JARGON_UNEXPLAINED` / 听觉气口）、离线 `Qwen3-ASR + Qwen3-ForcedAligner` 0.01s 零漂移词级强对齐、`verify_handoff.mjs` 交接门禁 |
-| **[`hybrid-code-video`](./skills/hybrid-code-video/SKILL.md)** | 下游代码动画与总装总控 | SHA-256 段落哈希账本（局部修改仅重验受影响段落）、**817 开源风格总库与 6 维真像素 Visual DNA 分析 `_probe_posters.py` + `sync_catalog.mjs`（默认锁死 532 条 100% 含可直下 `.mp4` 原片）+ 双轴三方向匹配拼板 `match_styles.mjs`（Pillow 安全解帧动态 WebP）+ 拍板后按需原片物理拆解 `fetch_ref_video.mjs`**、首批先行 + 多分段并行隔离架构、反卡片器物词典 + 四问因果节拍表、内置自包含 `scripts/runtime/`（确定性渲染 / 静止度门禁 / 9 项广播级 QA / 双 4K 封面）、两遍 `-14.0 LUFS` 机械拟音终混 `mech-sfx.py`、精确帧数无漂移总装 `assemble.mjs` |
+| **[`hybrid-code-video`](./skills/hybrid-code-video/SKILL.md)** | 下游导演治理 × 多要素动效执行总控（V2.0） | **双轨定调引擎**（5 大正交谱系真代码三方向盲选 / 商业 MG 真参考 `save_ref_image.mjs` 可动性筛图 + 817 开源辅库）与**对标片契约 `benchmarks/INDEX.json`**；离线封装 **`gsap@3.15.1` 全家桶**（`CustomEase/Bounce/Wiggle`、`MorphSVG`、`DrawSVG`、`MotionPath`、`SplitText`）+ `gsap-director.js` 确定性 `seek(t)` + **迪士尼十二原则** + `tactile-kit.js` 实体触感与手工微倾角；**三层规则分级 + `audit-process.mjs` `WeakMap` 过程审计** + **三态诚实验收账本 `ledger.mjs`**；`prep_aigc_clip.mjs` 确定性四轨多模态帧序列；**`60fps` 渲染 + `gen_bgm_prompt.mjs` 后置定制配乐提示词 + `assemble.mjs` 侧链闪避 `-14.0 LUFS` 总装** |
 
 ---
 

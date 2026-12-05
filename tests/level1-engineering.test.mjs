@@ -384,5 +384,122 @@ try {
   fs.rmSync(tmpE, { recursive: true, force: true });
 }
 
+// ───────────────────────────── Suite F: V2.0 Engine & Governance ─────────────────────────────
+console.log('\n[Suite F] V2.0 GSAP 3.15 determinism, motion primitives, 3-state honest ledger & BGM prompt');
+
+const GSAP_DIR = path.join(SKILL_DIR, 'assets', 'starter', 'gsap-director.js');
+const BGM_GEN = path.join(SKILL_DIR, 'scripts', 'gen_bgm_prompt.mjs');
+
+const gsapMod = await import(pathToFileURL(GSAP_DIR).href);
+
+test('F1: vendored GSAP 3.15.1 + gsap-director seek(t) is 100% deterministic across random jumps', () => {
+  const dir = gsapMod.createGsapDirector({
+    duration: 5.0,
+    initialState: { x: -500, scale: 0.5 },
+  });
+  dir.burst(dir.state, { x: -500, scale: 0.5 }, { x: 0, scale: 1.0 }, 0.2, { dur: 0.36, ease: 'tv.burst', actor: 'card' });
+  const a1 = { ...dir.seek(0.38) };
+  dir.seek(4.2);
+  dir.seek(0.0);
+  const a2 = { ...dir.seek(0.38) };
+  assert.equal(a1.x, a2.x);
+  assert.equal(a1.scale, a2.scale);
+  assert.equal(dir.getAuditMeta().actions.length, 1);
+});
+
+test('F2: motion-kit V2 primitives (burstHold, microTilt, brakeTilt, staggerWave, morphPose, cubicPath, handoffCamera)', () => {
+  assert.equal(motion.burstHold(0.0, 0.2), 0);
+  assert.equal(motion.burstHold(1.0, 0.2, { burst: 0.34 }), 1);
+  assert.equal(motion.microTilt(0, 42, 4.5), motion.microTilt(0, 42, 4.5));
+  assert.ok(Math.abs(motion.microTilt(0, 42, 4.5)) <= 4.5);
+  assert.equal(motion.brakeTilt(-0.1), 0);
+  const sw = motion.staggerWave(1.0, 3, 12, { t0: 0.5, step: 0.05, dur: 0.3, pattern: 'diagonal', cols: 4 });
+  assert.equal(sw.started, true);
+  assert.equal(sw.done, true);
+  const mp = motion.morphPose(0.5, 0, 1, { x: 0 }, { x: 100 }, { flipY: true });
+  assert.ok(mp.p > 0.5 && mp.showingBack === true);
+  assert.equal(motion.morphPose(1, 0, 1, { x: 0 }, { x: 100 }).x, 100);
+  const arc = motion.cubicPath([[0, 0], [50, -100], [150, -100], [200, 0]]);
+  assert.equal(arc(0)[0], 0);
+  assert.equal(arc(1)[0], 200);
+  const ho = motion.handoffCamera({
+    followAt: () => ({ x: 0, y: 0, zoom: 1, rot: 0 }),
+    destination: { x: 100, y: 0, zoom: 2, rot: 0 },
+    start: 1, end: 2,
+  });
+  assert.equal(ho(1).x, 0);
+  assert.equal(ho(2).zoom, 2);
+});
+
+const tmpF = fs.mkdtempSync(path.join(os.tmpdir(), 'hvm-test-f-'));
+try {
+  const proj = path.join(tmpF, 'v2_proj');
+  runNode(LEDGER, ['init', proj, '--mode', 'pure']);
+  fs.writeFileSync(path.join(proj, '00_control', 'DESIGN.md'), '# DESIGN V2\n', 'utf8');
+  fs.writeFileSync(path.join(proj, '01_input', 'voice.wav'), Buffer.from('WAV_V2'));
+  fs.writeFileSync(path.join(proj, '01_input', 'words.json'), JSON.stringify({
+    words: [
+      { word: 'DNS', start: 0.2, end: 0.6 },
+      { word: '解析', start: 0.6, end: 1.0 },
+      { word: '门牌号', start: 2.2, end: 2.8 },
+    ],
+  }), 'utf8');
+  fs.writeFileSync(path.join(proj, '02_design', 'storyboard.md'), `# 全片空间镜头表
+| 段 | 策略 |
+| seg_01 | 连续大画布 |
+
+## 全片世界坐标总图 (World Map)
+- seg_01: (0,0)
+
+## seg_01｜DNS
+- **制作路线**：\`MG\` · **风险分级**：\`new_type\`
+- **本段看点**：封条擦写变形为 DNS 门牌吊牌
+- **失败判据**：若无变形过程直接换字即判失败
+
+| 节拍 | 口播 | ①疑问 | ②器物 | ③因果 | ④卡点 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| B1 | DNS 解析门牌号 | 怎么找 | [母题:吊牌] [变形:封条变吊牌] GSAP + Canvas | 封条擦写 → 翻面变门牌 | @DNS @门牌号 |
+`, 'utf8');
+
+  test('F3: audit-storyboard V2 validates 4-pool/morph tags and rejects AIGC spoofing empirical evidence', () => {
+    const ok = runNode(AUDIT, ['--storyboard', path.join(proj, '02_design', 'storyboard.md'), '--words', path.join(proj, '01_input', 'words.json'), '--require-alignment']);
+    assert.equal(ok.status, 0, ok.stderr);
+    const badSb = path.join(tmpF, 'bad_aigc.md');
+    fs.writeFileSync(badSb, fs.readFileSync(path.join(proj, '02_design', 'storyboard.md'), 'utf8').replace('[母题:吊牌]', '[AIGC:真实新闻截图]'), 'utf8');
+    const bad = runNode(AUDIT, ['--storyboard', badSb, '--words', path.join(proj, '01_input', 'words.json')]);
+    assert.equal(bad.status, 2);
+  });
+
+  test('F4: ledger V2 enforces 3-state honest verification and blocks agent self-approval', () => {
+    const segDir = path.join(proj, 'segments', 'seg_01');
+    fs.mkdirSync(segDir, { recursive: true });
+    fs.writeFileSync(path.join(segDir, 'index.html'), '<html>v2</html>', 'utf8');
+    fs.writeFileSync(path.join(segDir, 'out.mp4'), Buffer.from('MP4_V2'));
+    runNode(LEDGER, ['sync', proj]);
+
+    const rev = runNode(LEDGER, ['record-review', proj, '--seg', 'seg_01', '--notes', '接触表已复核']);
+    assert.equal(rev.status, 0, rev.stderr);
+    const lj = JSON.parse(fs.readFileSync(path.join(proj, '00_control', 'ledger.json'), 'utf8'));
+    assert.equal(lj.segments.seg_01.agentReview.continuous1xPlayback, 'not-assessed');
+    assert.equal(lj.segments.seg_01.verification.agentReview, 'inspected-stills-only');
+    assert.equal(lj.segments.seg_01.verification.humanApproval, 'pending');
+
+    const forged = runNode(LEDGER, ['approve', proj, '--target', 'design', '--actor', 'agent', '--note', 'self-approve']);
+    assert.equal(forged.status, 2, 'must reject --actor agent');
+  });
+
+  test('F5: gen_bgm_prompt emits bilingual frame-accurate BGM director prompt', () => {
+    const r = runNode(BGM_GEN, ['--project', proj, '--bpm', '108']);
+    assert.equal(r.status, 0, r.stderr);
+    const promptFile = path.join(proj, 'out', 'v2_proj_bgm_prompt.md');
+    assert.ok(fs.existsSync(promptFile));
+    const txt = fs.readFileSync(promptFile, 'utf8');
+    assert.match(txt, /108 BPM/);
+    assert.match(txt, /NO vocals/);
+  });
+} finally {
+  fs.rmSync(tmpF, { recursive: true, force: true });
+}
+
 console.log(`\n=== SUMMARY: ${passed} PASSED, ${failed} FAILED ===`);
 process.exit(failed ? 1 : 0);

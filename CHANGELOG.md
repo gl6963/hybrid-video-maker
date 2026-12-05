@@ -2,6 +2,30 @@
 
 All notable changes to **Hybrid Video Maker** (`crisp-script-vo` + `hybrid-code-video`) are documented here.
 
+## [2.0.0] - 2026-12-05
+
+### Added
+- **Upper Director & Process Governance Layer (WP1 + WP3 + WP6)**:
+  - **Dual-Track Visual Referencing & Anti-Default Redlines**: Added `references/06_设计流派词典与反默认红线.md` (5 orthogonal visual families + explicit ban on default dark-blue neon dashboard clichés) and `scripts/save_ref_image.mjs` (local commercial MG reference capture with magic-byte validation, `refs_board.png` stitching, and mandatory movability/decomposability screening).
+  - **Structured Benchmark Clip Contracts (`benchmarks/INDEX.json` + `assets/templates/benchmark_contract.template.md` + `scripts/register_benchmark.mjs`)**: Preloaded empirical motion benchmarks (`opus55-ep10-60s`, `ep08-d07-v04`, `ep05-d03-b-v4`) separating explicit **borrow** vs **do-not-borrow** traits.
+  - **Three-Tier Governance & `WeakMap` Process Audit (`scripts/audit-process.mjs` + `hybrid-stage.js`)**: Separated rules into **Tier 1 Hard Gates** (`>=22px` non-decor font floor, self-hosted fonts only, `WeakMap` draw-provenance anti-forgery verification, D1 hard-swap detection), **Tier 2 Recommended Diagnostics** (action-object coverage, camera zoom/travel vitality, constant-speed cruising, physics primitive hits, honest `visibility: "unknown"` boundary for Three.js), and **Tier 3 Per-Project Style Preferences**.
+  - **Three-State Honest Verification Ledger (`scripts/ledger.mjs` schema `2.0`)**: Strictly separated `technical` / `agentReview` (`record-review`, keeping `continuous1xPlayback: "not-assessed"`) / `humanApproval` (explicitly rejecting `--actor agent` self-signing), plus per-segment `route` & `novelty` (`reusable` / `new_type` / `high_risk`) staged piloting.
+  - **4-Bucket Rework Evolution Loop**: Added `assets/templates/postmortem.template.md` to route rework into tooling/primitives, rule pruning, or benchmark additions instead of prompt bloat.
+- **GSAP 3.15 × Disney 12 Principles & Tactile Motion Engine (WP2)**:
+  - Vendored offline **`gsap@3.15.1`** ESM suite (`assets/starter/vendor/gsap/`: `CustomEase`, `CustomBounce`, `CustomWiggle`, `MorphSVGPlugin`, `DrawSVGPlugin`, `MotionPathPlugin`, `SplitText`, `Flip`, `Physics2DPlugin`) and created `assets/starter/gsap-director.js` (`seek(t)` deterministic timeline driver + pre-registered `tv.camera / tv.burst / tv.anticipate / tv.stamp` role curves + `events.json` audit bridge).
+  - Upgraded `assets/starter/motion-kit.js` with `burstHold`, `microTilt`, `brakeTilt`, `staggerWave`, `morphPose`, `cubicPath`, `splinePath`, `createScreenArcMap`, `handoffCamera`, and live telemetry counters.
+  - Added `assets/starter/tactile-kit.js` (procedural warm paper texture, torn-paper edges, masking tape corners, distressed ink stamps, red-string kraft tags, retro 3-gauge panels, and optional 4-state `drawReactiveBadge`) and `references/07_迪士尼十二原则与GSAP编排手册.md`.
+  - Added self-hosted font pool scaffold (`assets/fonts/fonts.css`, `Inter` & `JetBrainsMono` `.woff2`, offscreen font preloader).
+- **Quad-Hybrid Multimodal & Post-Lock BGM Pipeline (WP4 + WP5)**:
+  - Added `scripts/prep_aigc_clip.mjs` to convert 3–5s AI videos/stills into deterministic `frames/%04d.jpg` sequences (`POOL_3_AIGC`, 0.00% `--determinism` diff) and build style-locked prompts from `DESIGN.md`.
+  - Added `scripts/gen_bgm_prompt.mjs` to generate bilingual, frame-accurate BGM director prompts (BPM, key, instrumentation, vocal/2k–4kHz exclusion, dynamic energy timeline, and speech pause windows) after Picture Lock.
+  - Upgraded `scripts/assemble.mjs` with automatic `60fps`/`30fps` detection and `--bgm` FFmpeg `sidechaincompress` vocal-ducking mixdown prior to two-pass `-14.0 LUFS` mastering.
+
+### Fixed
+- **Windows `Gyan.FFmpeg 9.1` `drawtext` Multi-Frame Crash (`scripts/runtime/inspect.mjs`)**: Added automatic stamp-free fallback in `makeSheet` / `stripTile` so 9/9 QA completes reliably on Windows without manual FFmpeg swapping.
+- **Segment Relative Asset Mounting (`scripts/runtime/lib/browser.mjs`)**: Automatically mounts project-root `/shared/`, `/01_input/`, and `/02_design/` when serving `segments/seg_XX`, fixing HTTP 404s for `../../shared/` imports during rendering and process auditing.
+- **Raised Mobile Readability Floor (`scripts/runtime/render.mjs` + `stillness.mjs`)**: Raised `--text-check` `TINY` threshold to `22px` (`0.0204 * H`), added `opus55-ep10-60s` benchmark curve, and added Tier 2 pseudo-motion warning for low-stillness / low-burst-peak drift.
+
 ## [1.3.2] - 2026-12-04
 
 ### Added
